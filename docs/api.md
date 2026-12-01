@@ -158,6 +158,36 @@
 - `requests_today`: 오늘(PC의 현지 날짜 기준) 샵에 보낸 요청 수
 - `paused_today`: 샵의 거절 응답(403, 429, 503)을 받아 오늘 수집을 멈춘 상태인지
 
+### 3.1 통계
+
+`GET /api/stats`
+
+등록한 상품을 합친 값과 수집 현황이다. 통계 화면이 쓴다. 저장된 값만 더하고 샵에는 요청을 보내지 않는다.
+
+```json
+{
+  "wanted": {
+    "amount": 1498900,
+    "wishlist": { "count": 3, "amount": 600900 },
+    "reserved": { "count": 2, "amount": 898000 }
+  },
+  "owned": { "count": 1 },
+  "collection": {
+    "tracked_count": 5,
+    "tracked_limit": 50,
+    "requests_today": 5,
+    "daily_limit": 100,
+    "paused_today": false,
+    "last_fetched_at": "2026-12-01T03:00:12Z"
+  }
+}
+```
+
+- `wanted`: 살 것. `amount`는 위시리스트와 예약 상품의 마지막 수집 가격을 더한 값이다. 품절인 상품도 그 가격으로 더하고, 가격을 모르는 상품은 개수에만 넣는다
+- `owned`: 산 것. 지금은 개수만 있다. 구매금액은 구매 기록이 생기는 단계 3에서 더한다
+- `collection.last_fetched_at`: 상품들의 마지막 수집 성공 시각 가운데 가장 늦은 것. 등록한 상품이 없으면 `null`
+- `collection`의 나머지 값은 [목록 조회](#22-목록-조회)의 `tracked_count`·`tracked_limit`, 위 수집 현황의 값과 같다
+
 ## 4. 상태 확인
 
 `GET /api/health`
