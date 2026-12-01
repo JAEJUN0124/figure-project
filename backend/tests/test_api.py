@@ -134,6 +134,76 @@ def test_collector_status(client: TestClient, fetcher: FakeFetcher) -> None:
     }
 
 
+# --- 통계 ---
+
+
+def test_stats_of_an_empty_list(client: TestClient) -> None:
+    response = client.get("/api/stats")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "wanted": {
+            "amount": 0,
+            "wishlist": {"count": 0, "amount": 0},
+            "reserved": {"count": 0, "amount": 0},
+        },
+        "owned": {"count": 0},
+        "collection": {
+            "tracked_count": 0,
+            "tracked_limit": 50,
+            "requests_today": 0,
+            "daily_limit": 100,
+            "paused_today": False,
+            "last_fetched_at": None,
+        },
+    }
+
+
+def test_stats_add_up_items_by_status(client: TestClient, fetcher: FakeFetcher) -> None:
+    # 가짜 수집기는 가격을 상품 번호의 10배로 준다.
+    ids = {no: register(client, no).json()["id"] for no in (1001, 1002, 1003, 1004)}
+    patch(client, ids[1003], status="reserved")
+    patch(client, ids[1004], status="owned")
+
+    stats = client.get("/api/stats").json()
+
+    assert stats["wanted"] == {
+        "amount": 10010 + 10020 + 10030,
+        "wishlist": {"count": 2, "amount": 10010 + 10020},
+        "reserved": {"count": 1, "amount": 10030},
+    }
+    # 보유로 바꾼 상품은 살 것에서 빠지고 추적도 꺼진다.
+    assert stats["owned"] == {"count": 1}
+    assert stats["collection"]["tracked_count"] == 3
+    assert stats["collection"]["requests_today"] == 4
+    assert stats["collection"]["last_fetched_at"] is not None
+
+
+def test_stats_count_sold_out_items_at_their_last_price(
+    client: TestClient, fetcher: FakeFetcher
+) -> None:
+    fetcher.sold_out = True
+    register(client, 1001)
+
+    assert client.get("/api/stats").json()["wanted"]["amount"] == 10010
+
+
+def test_stats_do_not_ask_the_shop(client: TestClient, fetcher: FakeFetcher) -> None:
+    register(client, 1001)
+
+    client.get("/api/stats")
+    client.get("/api/stats")
+
+    assert fetcher.calls == [1001]
+    assert fetcher.searches == []
+
+
+def test_stats_show_when_collecting_is_paused(client: TestClient, fetcher: FakeFetcher) -> None:
+    fetcher.paused = True
+
+    assert client.get("/api/stats").json()["collection"]["paused_today"] is True
+
+
 # --- 등록과 목록 ---
 
 

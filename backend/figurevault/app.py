@@ -8,12 +8,12 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI
-from starlette.responses import PlainTextResponse
+from starlette.responses import FileResponse, PlainTextResponse
 from starlette.staticfiles import StaticFiles
 
 from figurevault import APP_NAME, __version__
 from figurevault.config import Settings, load_settings
-from figurevault.controllers import items, search, system
+from figurevault.controllers import items, search, stats, system
 from figurevault.controllers.errors import register_error_handlers
 from figurevault.db import create_db_engine, make_session_factory, run_migrations
 from figurevault.models.catalog import Catalog, ProductFetcher
@@ -25,6 +25,9 @@ from figurevault.services.fetcher import Fetcher
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
 mimetypes.add_type("image/svg+xml", ".svg")
+
+# 목록(`/`) 말고 화면이 쓰는 주소. 화면 파일(index.html)을 그대로 준다.
+SCREEN_PATHS = ("/stats",)
 
 
 def create_app(
@@ -62,10 +65,20 @@ def create_app(
 
     app.include_router(items.router, prefix="/api")
     app.include_router(search.router, prefix="/api")
+    app.include_router(stats.router, prefix="/api")
     app.include_router(system.router, prefix="/api")
     register_error_handlers(app)
 
-    if (settings.static_dir / "index.html").is_file():
+    index_file = settings.static_dir / "index.html"
+    if index_file.is_file():
+        # 화면이 주소로 나뉜다(목록 `/`, 통계 `/stats`). 통계 주소로 바로 열거나 새로 고쳐도
+        # 같은 화면 파일을 준다.
+        async def _screen() -> FileResponse:
+            return FileResponse(index_file)
+
+        for page_path in SCREEN_PATHS:
+            app.add_api_route(page_path, _screen, methods=["GET"], include_in_schema=False)
+
         app.mount("/", StaticFiles(directory=settings.static_dir, html=True), name="static")
     else:
 

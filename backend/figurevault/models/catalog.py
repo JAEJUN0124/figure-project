@@ -56,6 +56,24 @@ class SearchOutcome:
     results: list[SearchResult]
 
 
+@dataclass(frozen=True)
+class StatusTotal:
+    """한 상태에 속한 상품의 수와, 마지막으로 수집한 가격의 합."""
+
+    count: int
+    amount: int
+
+
+@dataclass(frozen=True)
+class Overview:
+    """등록한 상품 전체를 합친 값 (README F-05)."""
+
+    by_status: dict[ItemStatus, StatusTotal]
+    tracked_count: int
+    # 상품들의 마지막 수집 성공 시각 가운데 가장 늦은 것. 상품이 없으면 None.
+    last_fetched_at: datetime | None
+
+
 class Catalog:
     def __init__(
         self,
@@ -88,6 +106,30 @@ class Catalog:
     def tracked_count(self) -> int:
         with self._session_factory() as session:
             return _tracked_count(session)
+
+    def overview(self) -> Overview:
+        """상태별 상품 수와 가격 합. 저장된 값만 더하고 샵에는 묻지 않는다.
+
+        품절인 상품도 마지막으로 수집한 가격으로 더한다. 가격을 모르는 상품은 수에만 넣는다.
+        """
+        states = self.list_items()
+        by_status = {
+            status: StatusTotal(
+                count=sum(1 for state in states if state.item.status == status),
+                amount=sum(state.price or 0 for state in states if state.item.status == status),
+            )
+            for status in ItemStatus
+        }
+        fetched = [
+            state.item.last_fetch_success_at
+            for state in states
+            if state.item.last_fetch_success_at is not None
+        ]
+        return Overview(
+            by_status=by_status,
+            tracked_count=sum(1 for state in states if state.item.tracking),
+            last_fetched_at=max(fetched, default=None),
+        )
 
     async def search(self, keyword: str) -> SearchOutcome:
         """샵에서 이름으로 찾는다. 샵에는 요청을 한 번만 보내고 결과는 저장하지 않는다."""

@@ -190,6 +190,19 @@ def test_serves_built_frontend(client: TestClient) -> None:
     assert script.status_code == 200
 
 
+def test_stats_address_serves_the_same_screen_file(client: TestClient) -> None:
+    """통계 화면 주소로 바로 열거나 새로 고쳐도 화면이 뜬다."""
+    page = client.get("/stats")
+
+    assert page.status_code == 200
+    assert page.text == client.get("/").text
+    assert page.headers["content-type"].startswith("text/html")
+    assert page.headers["cache-control"] == "no-cache"
+    assert_protected(page)
+    assert client.get("/stats", headers={"Host": "attacker.example"}).status_code == 403
+    assert client.post("/stats", headers=ORIGIN).status_code == 405
+
+
 def test_missing_file_is_a_plain_404(client: TestClient) -> None:
     response = client.get("/nothing.js")
 
