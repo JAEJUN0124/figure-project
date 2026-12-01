@@ -1,10 +1,11 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ListPage } from './views/list/ListPage';
+import { App } from './views/App';
 import '@fontsource-variable/noto-sans-kr/index.css';
 import './styles/tokens.css';
 import './styles/base.css';
 import './styles/list.css';
+import './styles/stats.css';
 
 const root = document.getElementById('root');
 if (root === null) {
@@ -13,6 +14,6 @@ if (root === null) {
 
 createRoot(root).render(
   <StrictMode>
-    <ListPage />
+    <App />
   </StrictMode>,
 );

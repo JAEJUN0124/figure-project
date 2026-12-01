@@ -49,9 +49,10 @@
   --band-pad-bottom: 52px;
   --band-gap: 40px;
   --body-pad-top: 48px;
-  --body-pad-bottom: 72px;
+  --body-pad-bottom: 148px; /* 여백 72px + 떠 있는 화면 이동 토글이 가리는 76px */
   --body-gap: 36px;
   --field-height: 56px;
+  --toggle-bottom: 24px; /* 화면 이동 토글과 화면 아래 사이 */
 }
 
 /* 좁은 화면에서는 여백과 입력칸을 줄인다. */
@@ -64,7 +65,7 @@
     --band-edge: 32px;
     --band-gap: 28px;
     --body-pad-top: 32px;
-    --body-pad-bottom: 56px;
+    --body-pad-bottom: 132px;
     --body-gap: 24px;
     --field-height: 52px;
   }

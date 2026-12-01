@@ -1,0 +1,61 @@
+import { STATUS_LABELS } from '../../models/labels';
+import type { Stats } from '../../models/types';
+import { formatAmount } from '../common/format';
+
+interface Props {
+  /** 아직 모르면 null. */
+  stats: Stats | null;
+  /** 불러오는 중이면 숫자 자리에 회색 표시를 둔다. */
+  loading: boolean;
+}
+
+const LABEL_ID = 'wanted-total-label';
+
+/**
+ * 상단 띠의 `살 것`: 위시리스트와 예약 상품의 현재가를 더한 값과 상태별 내역.
+ * 품절인 상품도 마지막으로 수집한 가격으로 들어간다.
+ */
+export function WantedTotal({ stats, loading }: Props) {
+  let amount;
+  if (stats !== null) {
+    amount = (
+      <p className="hero__amount">
+        {formatAmount(stats.wanted.amount)}
+        <span className="hero__unit">원</span>
+      </p>
+    );
+  } else if (loading) {
+    amount = <span className="hero__skeleton" aria-hidden="true" />;
+  } else {
+    amount = <p className="hero__amount hero__amount--unknown">–</p>;
+  }
+
+  return (
+    <section className="hero" aria-labelledby={LABEL_ID}>
+      <h2 id={LABEL_ID} className="hero__label">
+        살 것
+      </h2>
+      {amount}
+      {stats !== null && (
+        <dl className="hero__parts">
+          <div className="hero__part">
+            <dt>
+              {STATUS_LABELS.wishlist} {stats.wanted.wishlist.count}개
+            </dt>
+            <dd>{formatAmount(stats.wanted.wishlist.amount)}</dd>
+          </div>
+          <div className="hero__part">
+            <dt>
+              {STATUS_LABELS.reserved} {stats.wanted.reserved.count}개
+            </dt>
+            <dd>{formatAmount(stats.wanted.reserved.amount)}</dd>
+          </div>
+          <div className="hero__part">
+            <dt>{STATUS_LABELS.owned}</dt>
+            <dd>{stats.owned.count}개</dd>
+          </div>
+        </dl>
+      )}
+    </section>
+  );
+}

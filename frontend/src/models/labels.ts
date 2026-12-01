@@ -1,4 +1,11 @@
+import type { Screen } from './route';
 import { ITEM_STATUSES, type ItemStatus } from './types';
+
+/** 화면 이동 토글에 적는 화면 이름. */
+export const SCREEN_LABELS: Record<Screen, string> = {
+  list: '목록',
+  stats: '통계',
+};
 
 /** 상태의 화면 표시 이름. README와 화면 설계의 용어를 따른다. */
 export const STATUS_LABELS: Record<ItemStatus, string> = {

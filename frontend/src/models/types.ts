@@ -37,6 +37,35 @@ export interface CollectorStatus {
   paused_today: boolean;
 }
 
+/** 한 상태에 속한 상품의 수와, 마지막으로 수집한 가격의 합. */
+export interface StatusTotal {
+  count: number;
+  amount: number;
+}
+
+/** GET /api/stats의 응답. 등록한 상품을 합친 값과 수집 현황. */
+export interface Stats {
+  /** 살 것: 위시리스트와 예약. */
+  wanted: {
+    amount: number;
+    wishlist: StatusTotal;
+    reserved: StatusTotal;
+  };
+  /** 산 것: 보유. */
+  owned: {
+    count: number;
+  };
+  collection: {
+    tracked_count: number;
+    tracked_limit: number;
+    requests_today: number;
+    daily_limit: number;
+    paused_today: boolean;
+    /** 마지막으로 수집에 성공한 시각. 상품이 없으면 null. */
+    last_fetched_at: string | null;
+  };
+}
+
 /** 샵 검색 결과의 한 줄. `price`는 결과에 표시된 값으로 참고용이다. */
 export interface SearchHit {
   product_no: number;
