@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# Node
+node_modules/
+
+# 빌드한 화면 파일 (frontend에서 만들어 넣음)
+backend/figurevault/static/
+
+# 사용자 데이터와 환경 설정
+*.db
+*.db-journal
+*.sqlite3
+.env
+.env.*
+
+# 도구
+.claude/
+.vscode/
+.idea/

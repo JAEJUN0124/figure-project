@@ -1,0 +1,181 @@
+"""상품 규칙: 등록, 목록, 상태·추적·이름 변경 (README F-01, F-02)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Protocol
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, sessionmaker
+
+from figurevault.config import MAX_TRACKED_ITEMS, NAME_MAX_LENGTH
+from figurevault.db import utcnow
+from figurevault.errors import (
+    DuplicateItem,
+    InvalidValue,
+    ItemNotFound,
+    TrackingLimitReached,
+)
+from figurevault.models.item import Item, ItemStatus
+from figurevault.models.price_snapshot import PriceSnapshot
+from figurevault.services.page_parser import ProductInfo
+from figurevault.services.shop_url import extract_product_no
+
+
+class ProductFetcher(Protocol):
+    async def fetch_product(self, product_no: int) -> ProductInfo: ...
+
+
+@dataclass(frozen=True)
+class ItemState:
+    """상품과 마지막으로 수집한 가격."""
+
+    item: Item
+    price: int | None
+    sold_out: bool | None
+
+
+class Catalog:
+    def __init__(
+        self,
+        session_factory: sessionmaker[Session],
+        fetcher: ProductFetcher,
+        *,
+        now: Callable[[], datetime] = utcnow,
+    ) -> None:
+        self._session_factory = session_factory
+        self._fetcher = fetcher
+        self._now = now
+        # 샵에서 가져오는 중인 상품 번호. 같은 상품을 연달아 등록하거나 한도 직전에
+        # 여러 개를 한꺼번에 등록해도 샵에 헛요청이 나가지 않게 한다.
+        self._registering: set[int] = set()
+
+    def list_items(self) -> list[ItemState]:
+        """최근에 등록한 상품이 앞에 온다."""
+        latest_ids = select(func.max(PriceSnapshot.id)).group_by(PriceSnapshot.item_id)
+        query = (
+            select(Item, PriceSnapshot)
+            .outerjoin(
+                PriceSnapshot,
+                (PriceSnapshot.item_id == Item.id) & PriceSnapshot.id.in_(latest_ids),
+            )
+            .order_by(Item.created_at.desc(), Item.id.desc())
+        )
+        with self._session_factory() as session:
+            return [_state(item, snapshot) for item, snapshot in session.execute(query)]
+
+    def tracked_count(self) -> int:
+        with self._session_factory() as session:
+            return _tracked_count(session)
+
+    async def register(self, url: str) -> ItemState:
+        """상품 주소로 등록한다. 샵에는 요청을 한 번만 보낸다."""
+        product_no = extract_product_no(url)
+
+        # 이미 등록한 상품과 추적 한도는 샵에 요청을 보내기 전에 거절한다.
+        # 가져오는 중인 상품도 등록된 것으로 센다.
+        if product_no in self._registering:
+            raise DuplicateItem()
+        with self._session_factory() as session:
+            _ensure_can_register(session, product_no, pending=len(self._registering))
+
+        self._registering.add(product_no)
+        try:
+            info = await self._fetcher.fetch_product(product_no)
+        finally:
+            self._registering.discard(product_no)
+
+        fetched_at = self._now()
+        with self._session_factory() as session:
+            # 가져오는 동안 추적을 다시 켠 상품이 있어 한도가 찼을 수 있다.
+            _ensure_can_register(session, product_no, pending=len(self._registering))
+            item = Item(
+                product_no=info.product_no,
+                name=info.name,
+                image_url=info.image_url,
+                status=ItemStatus.WISHLIST,
+                tracking=True,
+                last_fetch_success_at=fetched_at,
+                consecutive_failures=0,
+                created_at=fetched_at,
+            )
+            session.add(item)
+            try:
+                session.flush()
+            except IntegrityError:
+                raise DuplicateItem() from None
+            snapshot = PriceSnapshot(
+                item_id=item.id, fetched_at=fetched_at, price=info.price, sold_out=info.sold_out
+            )
+            session.add(snapshot)
+            session.commit()
+            return _state(item, snapshot)
+
+    def update(
+        self,
+        item_id: int,
+        *,
+        name: str | None = None,
+        status: ItemStatus | None = None,
+        tracking: bool | None = None,
+    ) -> ItemState:
+        """넘긴 값만 바꾼다. None은 바꾸지 않는다는 뜻이다."""
+        with self._session_factory() as session:
+            item = session.get(Item, item_id)
+            if item is None:
+                raise ItemNotFound()
+
+            if name is not None:
+                cleaned = name.strip()
+                if not cleaned or len(cleaned) > NAME_MAX_LENGTH:
+                    raise InvalidValue("상품명 길이")
+                item.name = cleaned
+
+            # 보유로 바꾸면 추적을 끈다. 같은 요청에서 추적 값을 직접 정했으면 그 값을 따른다.
+            if status is not None and status != item.status:
+                if status == ItemStatus.OWNED and tracking is None:
+                    tracking = False
+                item.status = status
+
+            if tracking is not None and tracking != item.tracking:
+                # 가져오는 중인 등록도 자리를 차지한 것으로 센다.
+                pending = len(self._registering)
+                if tracking and _tracked_count(session) + pending >= MAX_TRACKED_ITEMS:
+                    raise TrackingLimitReached()
+                item.tracking = tracking
+
+            session.commit()
+            return _state(item, _latest_snapshot(session, item.id))
+
+
+def _state(item: Item, snapshot: PriceSnapshot | None) -> ItemState:
+    if snapshot is None:
+        return ItemState(item=item, price=None, sold_out=None)
+    return ItemState(item=item, price=snapshot.price, sold_out=snapshot.sold_out)
+
+
+def _tracked_count(session: Session) -> int:
+    query = select(func.count(Item.id)).where(Item.tracking.is_(True))
+    return session.scalar(query) or 0
+
+
+def _ensure_can_register(session: Session, product_no: int, *, pending: int) -> None:
+    """`pending`은 지금 샵에서 가져오는 중인 다른 등록의 수다."""
+    exists = session.scalar(select(Item.id).where(Item.product_no == product_no))
+    if exists is not None:
+        raise DuplicateItem()
+    if _tracked_count(session) + pending >= MAX_TRACKED_ITEMS:
+        raise TrackingLimitReached()
+
+
+def _latest_snapshot(session: Session, item_id: int) -> PriceSnapshot | None:
+    query = (
+        select(PriceSnapshot)
+        .where(PriceSnapshot.item_id == item_id)
+        .order_by(PriceSnapshot.id.desc())
+        .limit(1)
+    )
+    return session.scalar(query)

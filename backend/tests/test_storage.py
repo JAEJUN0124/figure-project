@@ -1,0 +1,97 @@
+"""DB 위치와 마이그레이션을 확인한다."""
+
+from __future__ import annotations
+
+import sys
+from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+from sqlalchemy import inspect, select
+
+from figurevault.config import Settings, default_data_dir
+from figurevault.db import create_db_engine, run_migrations
+from figurevault.models import FetchLog
+
+
+def test_migration_creates_tables(settings: Settings) -> None:
+    settings.data_dir.mkdir(parents=True)
+    engine = create_db_engine(settings.db_url)
+    try:
+        run_migrations(engine)
+        run_migrations(engine)  # 실행할 때마다 불러도 문제가 없어야 한다.
+
+        tables = set(inspect(engine).get_table_names())
+        columns = {column["name"] for column in inspect(engine).get_columns("items")}
+    finally:
+        engine.dispose()
+
+    assert {"items", "price_snapshots", "fetch_log"} <= tables
+    assert columns == {
+        "id",
+        "product_no",
+        "name",
+        "image_url",
+        "status",
+        "tracking",
+        "purchase_price",
+        "purchase_date",
+        "last_fetch_success_at",
+        "consecutive_failures",
+        "created_at",
+    }
+    assert settings.db_path.is_file()
+
+
+def test_times_are_stored_as_utc(session_factory) -> None:
+    kst = timezone(timedelta(hours=9))
+    with session_factory() as session:
+        session.add(FetchLog(requested_at=datetime(2026, 11, 30, 13, 0, tzinfo=kst)))
+        session.commit()
+    with session_factory() as session:
+        stored = session.scalar(select(FetchLog.requested_at))
+
+    assert stored == datetime(2026, 11, 30, 4, 0, tzinfo=UTC)
+    assert stored.tzinfo is not None
+
+
+def test_naive_times_are_refused(session_factory) -> None:
+    with session_factory() as session:
+        session.add(FetchLog(requested_at=datetime(2026, 11, 30, 13, 0)))
+        with pytest.raises(Exception, match="시간대"):
+            session.commit()
+
+
+@pytest.mark.parametrize("name", ["per%cent", "per%41cent", "한글 폴더 #1 & 2"])
+def test_database_opens_in_folders_with_special_characters(tmp_path: Path, name: str) -> None:
+    settings = Settings(data_dir=tmp_path / name)
+    settings.data_dir.mkdir()
+    engine = create_db_engine(settings.db_url)
+    try:
+        run_migrations(engine)
+    finally:
+        engine.dispose()
+
+    assert (tmp_path / name / "figurevault.db").is_file()
+
+
+def test_data_folder_can_be_overridden(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("FIGUREVAULT_DATA_DIR", str(tmp_path / "custom"))
+
+    assert default_data_dir() == tmp_path / "custom"
+    assert Settings().db_path == tmp_path / "custom" / "figurevault.db"
+
+
+def test_data_folder_is_the_user_data_folder(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("FIGUREVAULT_DATA_DIR", raising=False)
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
+
+    folder = default_data_dir()
+
+    assert folder.name == "FigureVault"
+    if sys.platform == "win32":
+        assert folder == tmp_path / "Roaming" / "FigureVault"
+    # 저장소나 패키지 폴더 안이 아니어야 한다.
+    package_dir = Path(__file__).resolve().parents[1]
+    assert package_dir not in folder.parents

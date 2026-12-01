@@ -1,0 +1,56 @@
+"""도구 안에서 쓰는 오류.
+
+`code`는 API 정의(docs/api.md 5장)의 오류 코드와 같다. 화면에 보일 문구와 HTTP 상태는
+뷰(views/error_view.py)가 정한다.
+"""
+
+from __future__ import annotations
+
+
+class AppError(Exception):
+    code = "internal_error"
+
+    def __init__(self, detail: str = "") -> None:
+        super().__init__(detail or self.code)
+        # 기록과 테스트에만 쓰는 내부 설명. 응답에는 넣지 않는다.
+        self.detail = detail
+
+
+class InvalidShopUrl(AppError):
+    code = "invalid_url"
+
+
+class DuplicateItem(AppError):
+    code = "duplicate_item"
+
+
+class TrackingLimitReached(AppError):
+    code = "tracking_limit"
+
+
+class ItemNotFound(AppError):
+    code = "item_not_found"
+
+
+class ProductNotFound(AppError):
+    code = "product_not_found"
+
+
+class DailyLimitReached(AppError):
+    code = "daily_limit"
+
+
+class ShopRefused(AppError):
+    code = "shop_refused"
+
+
+class FetchFailed(AppError):
+    code = "fetch_failed"
+
+
+class ParseFailed(AppError):
+    code = "parse_failed"
+
+
+class InvalidValue(AppError):
+    code = "validation_error"
