@@ -315,12 +315,14 @@ button:disabled {
   background: none;
 }
 
+/* 치수를 모두 4px의 배수로 둔다. 화면 배율이 125%나 150%일 때 값이 반 픽셀로 떨어지면
+   원의 위아래 간격이 1픽셀 어긋나 보인다. */
 .switch__track {
   display: block;
   width: 40px;
-  height: 22px;
-  padding: 3px;
-  border-radius: 11px;
+  height: 24px;
+  padding: 4px;
+  border-radius: 12px;
   background: var(--icon);
 }
 
@@ -337,7 +339,7 @@ button:disabled {
 }
 
 .switch[aria-checked='true'] .switch__thumb {
-  transform: translateX(18px);
+  transform: translateX(16px);
 }
 
 /* --- 상품 이미지 --- */
