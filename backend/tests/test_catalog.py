@@ -20,7 +20,7 @@ class SlowFetcher:
         self.calls: list[int] = []
         self.error: Exception | None = None
 
-    async def fetch_product(self, product_no: int) -> ProductInfo:
+    async def fetch_product(self, product_no: int, *, by_user: bool = False) -> ProductInfo:
         self.calls.append(product_no)
         await asyncio.sleep(0.01)
         if self.error is not None:

@@ -2,6 +2,10 @@
 
 모든 요청은 대기열 하나를 거친다. 요청 간격, 하루 상한, 거절 응답 뒤의 중지를
 여기서 강제하므로 부르는 쪽이 따로 지킬 것은 없다.
+
+간격은 두 가지다. 자동 수집은 10초, 사용자가 직접 누른 요청(검색, 등록)은 1초이고,
+어느 쪽이든 바로 앞 요청이 끝난 때부터 잰다. 하루 상한과 거절 응답 뒤의 중지는
+두 가지에 똑같이 적용된다.
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from figurevault.config import (
     MIN_REQUEST_INTERVAL_SECONDS,
     REFUSAL_STATUS_CODES,
     REQUEST_TIMEOUT_SECONDS,
+    USER_REQUEST_INTERVAL_SECONDS,
 )
 from figurevault.db import utcnow
 from figurevault.errors import (
@@ -32,7 +37,8 @@ from figurevault.errors import (
 )
 from figurevault.models.fetch_log import FetchLog
 from figurevault.services.page_parser import ProductInfo, parse_product_page
-from figurevault.services.shop_url import build_product_url
+from figurevault.services.search_parser import SearchPage, parse_search_page
+from figurevault.services.shop_url import build_product_url, build_search_url
 
 # 도구 이름과 버전만 넣는다. 브라우저로 위장하지 않고 개인 정보를 넣지 않는다.
 USER_AGENT = f"{APP_NAME}/{__version__}"
@@ -66,16 +72,34 @@ class Fetcher:
         self._sleep = sleep
         self._local_tz = local_tz
         self._lock = asyncio.Lock()
-        # 다음 요청을 보낼 수 있는 시각. 실행 중에는 PC 시계가 바뀌어도 영향받지 않는
+        # 인증서 묶음을 읽는 데 0.3초쯤 걸려서 요청마다 다시 만들지 않고 한 번 만들어 둔다.
+        # 가짜 전송 계층을 쓰는 테스트에서는 쓰이지 않으므로 만들지 않는다.
+        self._ssl_context = httpx.create_ssl_context(trust_env=False) if transport is None else None
+        # 바로 앞 요청이 끝난 시각. 실행 중에는 PC 시계가 바뀌어도 영향받지 않는
         # 단조 시계로 잰다. 프로그램을 다시 켠 직후에만 기록의 마지막 요청 시각을 쓴다.
-        self._next_allowed_at = self._monotonic() + self._wait_left_from_log()
+        self._last_request_end = self._last_end_from_log()
 
-    async def fetch_product(self, product_no: int) -> ProductInfo:
-        """상품 페이지를 한 번 요청해 상품 정보를 읽는다."""
+    async def fetch_product(self, product_no: int, *, by_user: bool = False) -> ProductInfo:
+        """상품 페이지를 한 번 요청해 상품 정보를 읽는다.
+
+        `by_user`는 사용자가 직접 누른 등록일 때만 켠다. 자동 수집은 끈 채로 부른다.
+        """
         url = build_product_url(product_no)
+        interval = USER_REQUEST_INTERVAL_SECONDS if by_user else MIN_REQUEST_INTERVAL_SECONDS
         async with self._lock:
-            html = await self._get(url)
+            html = await self._get(url, interval)
         return parse_product_page(html, product_no)
+
+    async def search_products(self, keyword: str) -> SearchPage:
+        """검색 결과 첫 페이지를 한 번 요청한다. 사용자가 직접 누를 때만 부른다."""
+        url = build_search_url(keyword)
+        async with self._lock:
+            try:
+                html = await self._get(url, USER_REQUEST_INTERVAL_SECONDS)
+            except ProductNotFound:
+                # 검색 페이지가 없다는 응답은 상품이 없다는 뜻이 아니다.
+                raise FetchFailed("검색 페이지 없음") from None
+        return parse_search_page(html)
 
     def requests_today(self) -> int:
         with self._session_factory() as session:
@@ -87,10 +111,10 @@ class Fetcher:
 
     # --- 대기열 안에서만 부르는 것 ---
 
-    async def _get(self, url: str) -> str:
+    async def _get(self, url: str, interval: float) -> str:
         for attempt in range(1, MAX_ATTEMPTS + 1):
             self._ensure_allowed()
-            await self._wait_for_interval()
+            await self._wait_for_interval(interval)
 
             # 요청 도중에 끝나도 상한 계산에 들어가도록 보내기 전에 기록한다.
             log_id = self._log_request(self._now())
@@ -109,7 +133,7 @@ class Fetcher:
                 failure = exc
             finally:
                 # 간격은 앞 요청이 끝난 때부터 잰다. 취소되어도 다음 요청은 간격을 지킨다.
-                self._next_allowed_at = self._monotonic() + MIN_REQUEST_INTERVAL_SECONDS
+                self._last_request_end = self._monotonic()
 
             status = received[0] if received else None
             if status in REFUSAL_STATUS_CODES:
@@ -138,17 +162,21 @@ class Fetcher:
             if self._count_today(session) >= DAILY_REQUEST_LIMIT:
                 raise DailyLimitReached()
 
-    async def _wait_for_interval(self) -> None:
-        wait = self._next_allowed_at - self._monotonic()
+    async def _wait_for_interval(self, interval: float) -> None:
+        if self._last_request_end is None:
+            return
+        wait = self._last_request_end + interval - self._monotonic()
         if wait > 0:
-            await self._sleep(min(wait, MIN_REQUEST_INTERVAL_SECONDS))
+            await self._sleep(min(wait, interval))
 
     async def _request(self, url: str, on_status: Callable[[int], None]) -> str:
         async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS):
             # 요청마다 새 클라이언트를 써서 쿠키가 이어지지 않게 한다.
             # trust_env=False: 환경 변수에 설정된 프록시를 쓰지 않는다.
+            # verify: 인증서 검증은 늘 켜 둔다. 미리 만든 검증 설정을 다시 쓸 뿐이다.
             async with httpx.AsyncClient(
                 transport=self._transport,
+                verify=self._ssl_context if self._ssl_context is not None else True,
                 follow_redirects=False,
                 trust_env=False,
                 timeout=REQUEST_TIMEOUT_SECONDS,
@@ -197,18 +225,23 @@ class Fetcher:
         )
         return session.scalar(query) is not None
 
-    def _wait_left_from_log(self) -> float:
-        """기록의 마지막 요청에서 한 간격이 지나기까지 남은 초. 다시 켠 직후에 쓴다."""
+    def _last_end_from_log(self) -> float | None:
+        """기록의 마지막 요청 시각을 단조 시계의 값으로 옮긴다. 다시 켠 직후에 쓴다.
+
+        가장 긴 간격보다 오래됐으면 기다릴 일이 없으므로 None이다.
+        """
         with self._session_factory() as session:
             last = session.scalar(select(func.max(FetchLog.requested_at)))
         if last is None:
-            return 0.0
+            return None
         # 집계 함수의 결과는 열 형식 변환을 거치지 않을 수 있어 시간대를 직접 붙인다.
         if last.tzinfo is None:
             last = last.replace(tzinfo=UTC)
-        elapsed = (self._now() - last).total_seconds()
-        # PC 시계가 뒤로 가 있으면(elapsed < 0) 한 간격을 다 기다린다.
-        return min(max(MIN_REQUEST_INTERVAL_SECONDS - elapsed, 0.0), MIN_REQUEST_INTERVAL_SECONDS)
+        # PC 시계가 뒤로 가 있으면(지난 시간이 음수) 방금 요청한 것으로 보고 한 간격을 다 기다린다.
+        elapsed = max((self._now() - last).total_seconds(), 0.0)
+        if elapsed >= MIN_REQUEST_INTERVAL_SECONDS:
+            return None
+        return self._monotonic() - elapsed
 
     def _log_request(self, requested_at: datetime) -> int:
         with self._session_factory() as session:

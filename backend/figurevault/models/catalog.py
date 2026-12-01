@@ -22,11 +22,14 @@ from figurevault.errors import (
 from figurevault.models.item import Item, ItemStatus
 from figurevault.models.price_snapshot import PriceSnapshot
 from figurevault.services.page_parser import ProductInfo
-from figurevault.services.shop_url import extract_product_no
+from figurevault.services.search_parser import SearchHit, SearchPage
+from figurevault.services.shop_url import extract_product_no, normalize_keyword
 
 
 class ProductFetcher(Protocol):
-    async def fetch_product(self, product_no: int) -> ProductInfo: ...
+    async def fetch_product(self, product_no: int, *, by_user: bool = False) -> ProductInfo: ...
+
+    async def search_products(self, keyword: str) -> SearchPage: ...
 
 
 @dataclass(frozen=True)
@@ -36,6 +39,21 @@ class ItemState:
     item: Item
     price: int | None
     sold_out: bool | None
+
+
+@dataclass(frozen=True)
+class SearchResult:
+    """샵 검색 결과 한 줄과, 그 상품을 이미 등록했는지."""
+
+    hit: SearchHit
+    registered: bool
+
+
+@dataclass(frozen=True)
+class SearchOutcome:
+    keyword: str
+    total: int | None
+    results: list[SearchResult]
 
 
 class Catalog:
@@ -71,6 +89,27 @@ class Catalog:
         with self._session_factory() as session:
             return _tracked_count(session)
 
+    async def search(self, keyword: str) -> SearchOutcome:
+        """샵에서 이름으로 찾는다. 샵에는 요청을 한 번만 보내고 결과는 저장하지 않는다."""
+        cleaned = normalize_keyword(keyword)
+        page = await self._fetcher.search_products(cleaned)
+
+        numbers = [hit.product_no for hit in page.hits]
+        registered: set[int] = set()
+        if numbers:
+            with self._session_factory() as session:
+                query = select(Item.product_no).where(Item.product_no.in_(numbers))
+                registered = set(session.scalars(query))
+        # 가져오는 중인 상품도 등록된 것으로 보여 준다.
+        registered |= self._registering
+        return SearchOutcome(
+            keyword=cleaned,
+            total=page.total,
+            results=[
+                SearchResult(hit=hit, registered=hit.product_no in registered) for hit in page.hits
+            ],
+        )
+
     async def register(self, url: str) -> ItemState:
         """상품 주소로 등록한다. 샵에는 요청을 한 번만 보낸다."""
         product_no = extract_product_no(url)
@@ -84,7 +123,8 @@ class Catalog:
 
         self._registering.add(product_no)
         try:
-            info = await self._fetcher.fetch_product(product_no)
+            # 등록은 사용자가 직접 누른 요청이다.
+            info = await self._fetcher.fetch_product(product_no, by_user=True)
         finally:
             self._registering.discard(product_no)
 

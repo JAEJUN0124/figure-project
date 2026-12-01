@@ -16,6 +16,7 @@ from sqlalchemy import select
 from figurevault.errors import (
     DailyLimitReached,
     FetchFailed,
+    InvalidValue,
     ParseFailed,
     ProductNotFound,
     ShopRefused,
@@ -23,7 +24,7 @@ from figurevault.errors import (
 from figurevault.models.fetch_log import FetchLog
 from figurevault.services.fetcher import USER_AGENT, Fetcher
 from tests.conftest import FakeClock
-from tests.pages import product_page
+from tests.pages import product_page, search_page
 
 
 class Shop:
@@ -52,6 +53,8 @@ class Shop:
             if isinstance(planned, Exception):
                 raise planned
             return planned
+        if request.url.path == "/product/search.html":
+            return httpx.Response(200, text=search_page())
         product_no = int(request.url.params["product_no"])
         return httpx.Response(200, text=product_page(product_no))
 
@@ -505,3 +508,164 @@ def test_refusal_counts_even_if_the_connection_breaks_afterwards(
     assert len(shop.requests) == 1
     assert logged(session_factory) == [403]
     assert fetcher.paused_today() is True
+
+
+# --- 검색과 사용자가 직접 누른 요청의 간격 ---
+
+
+def test_search_requests_fixed_url_and_identifies_itself(session_factory, clock, shop) -> None:
+    fetcher = make_fetcher(session_factory, clock, shop)
+
+    page = asyncio.run(fetcher.search_products("넨도로이드 미쿠"))
+
+    assert [hit.product_no for hit in page.hits] == [1001, 1002]
+    request = shop.requests[0]
+    assert request.url.host == "maniahouse.co.kr"
+    assert request.url.path == "/product/search.html"
+    assert dict(request.url.params) == {"keyword": "넨도로이드 미쿠"}
+    assert request.method == "GET"
+    assert request.headers["user-agent"] == USER_AGENT
+    assert logged(session_factory) == [200]
+
+
+def test_search_right_after_a_request_waits_one_second(session_factory, clock, shop) -> None:
+    fetcher = make_fetcher(session_factory, clock, shop)
+
+    async def run() -> None:
+        await fetcher.fetch_product(1001)
+        await fetcher.search_products("미쿠")
+        await fetcher.search_products("미쿠")
+
+    asyncio.run(run())
+
+    assert clock.sleeps == [1, 1]
+
+
+def test_registration_by_the_user_waits_one_second(session_factory, clock, shop) -> None:
+    fetcher = make_fetcher(session_factory, clock, shop)
+
+    async def run() -> None:
+        await fetcher.search_products("미쿠")
+        await fetcher.fetch_product(1001, by_user=True)
+
+    asyncio.run(run())
+
+    assert clock.sleeps == [1]
+
+
+def test_user_request_waits_only_for_the_remaining_time(session_factory, clock, shop) -> None:
+    fetcher = make_fetcher(session_factory, clock, shop)
+
+    async def run() -> None:
+        await fetcher.search_products("미쿠")
+        clock.advance(seconds=0.25)
+        await fetcher.search_products("미쿠")
+        clock.advance(seconds=3)
+        await fetcher.search_products("미쿠")
+
+    asyncio.run(run())
+
+    assert clock.sleeps == [0.75]
+
+
+def test_automatic_request_still_waits_ten_seconds_after_a_user_request(
+    session_factory, clock, shop
+) -> None:
+    fetcher = make_fetcher(session_factory, clock, shop)
+
+    async def run() -> None:
+        await fetcher.search_products("미쿠")
+        clock.advance(seconds=2)
+        await fetcher.fetch_product(1001)
+
+    asyncio.run(run())
+
+    assert clock.sleeps == [8]
+
+
+def test_user_request_after_restart_waits_at_most_one_second(session_factory, clock, shop) -> None:
+    asyncio.run(make_fetcher(session_factory, clock, shop).fetch_product(1001))
+    clock.advance(seconds=0.5)
+
+    restarted = make_fetcher(session_factory, clock, shop)
+    asyncio.run(restarted.search_products("미쿠"))
+
+    assert clock.sleeps == [0.5]
+
+
+def test_simultaneous_searches_go_one_at_a_time(session_factory, clock, shop) -> None:
+    fetcher = make_fetcher(session_factory, clock, shop)
+
+    async def run() -> None:
+        await asyncio.gather(*(fetcher.search_products("미쿠") for _ in range(3)))
+
+    asyncio.run(run())
+
+    assert shop.max_in_flight == 1
+    assert clock.sleeps == [1, 1]
+
+
+def test_search_counts_toward_the_daily_limit(session_factory, clock, shop) -> None:
+    add_logs(session_factory, clock.now(), 100)
+    clock.advance(seconds=30)
+    fetcher = make_fetcher(session_factory, clock, shop)
+
+    with pytest.raises(DailyLimitReached):
+        asyncio.run(fetcher.search_products("미쿠"))
+
+    assert shop.requests == []
+
+
+@pytest.mark.parametrize("status", [403, 429, 503])
+def test_refused_search_stops_collection_for_the_day(session_factory, clock, shop, status) -> None:
+    shop.responses.append(httpx.Response(status))
+    fetcher = make_fetcher(session_factory, clock, shop)
+
+    async def run() -> None:
+        with pytest.raises(ShopRefused):
+            await fetcher.search_products("미쿠")
+        clock.advance(seconds=30)
+        with pytest.raises(ShopRefused):
+            await fetcher.fetch_product(1001, by_user=True)
+
+    asyncio.run(run())
+
+    assert len(shop.requests) == 1
+
+
+def test_missing_search_page_is_a_failure_not_a_missing_product(
+    session_factory, clock, shop
+) -> None:
+    shop.responses.append(httpx.Response(404))
+    fetcher = make_fetcher(session_factory, clock, shop)
+
+    with pytest.raises(FetchFailed):
+        asyncio.run(fetcher.search_products("미쿠"))
+
+
+def test_search_redirect_is_not_followed(session_factory, clock, shop) -> None:
+    shop.responses.append(httpx.Response(302, headers={"Location": "https://example.com/"}))
+    fetcher = make_fetcher(session_factory, clock, shop)
+
+    with pytest.raises(FetchFailed):
+        asyncio.run(fetcher.search_products("미쿠"))
+
+    assert len(shop.requests) == 1
+
+
+def test_unreadable_search_page_is_a_parse_failure(session_factory, clock, shop) -> None:
+    shop.responses.append(httpx.Response(200, text="<html><body>점검 중</body></html>"))
+    fetcher = make_fetcher(session_factory, clock, shop)
+
+    with pytest.raises(ParseFailed):
+        asyncio.run(fetcher.search_products("미쿠"))
+
+
+def test_unusable_keyword_is_rejected_without_a_request(session_factory, clock, shop) -> None:
+    fetcher = make_fetcher(session_factory, clock, shop)
+
+    with pytest.raises(InvalidValue):
+        asyncio.run(fetcher.search_products("   "))
+
+    assert shop.requests == []
+    assert logged(session_factory) == []

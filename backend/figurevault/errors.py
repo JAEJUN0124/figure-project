@@ -52,5 +52,11 @@ class ParseFailed(AppError):
     code = "parse_failed"
 
 
+class SearchParseFailed(ParseFailed):
+    """검색 결과 페이지를 읽지 못함. 화면 문구가 상품 페이지의 경우와 다르다."""
+
+    code = "search_parse_failed"
+
+
 class InvalidValue(AppError):
     code = "validation_error"

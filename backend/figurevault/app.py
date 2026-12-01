@@ -13,7 +13,7 @@ from starlette.staticfiles import StaticFiles
 
 from figurevault import APP_NAME, __version__
 from figurevault.config import Settings, load_settings
-from figurevault.controllers import items, system
+from figurevault.controllers import items, search, system
 from figurevault.controllers.errors import register_error_handlers
 from figurevault.db import create_db_engine, make_session_factory, run_migrations
 from figurevault.models.catalog import Catalog, ProductFetcher
@@ -61,6 +61,7 @@ def create_app(
     app.state.catalog = Catalog(session_factory, app.state.fetcher)
 
     app.include_router(items.router, prefix="/api")
+    app.include_router(search.router, prefix="/api")
     app.include_router(system.router, prefix="/api")
     register_error_handlers(app)
 

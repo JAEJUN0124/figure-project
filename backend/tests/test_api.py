@@ -19,11 +19,13 @@ from figurevault.errors import (
     FetchFailed,
     ParseFailed,
     ProductNotFound,
+    SearchParseFailed,
     ShopRefused,
 )
 from figurevault.models import FetchLog, Item, ItemStatus, PriceSnapshot
 from figurevault.services.page_parser import ProductInfo
-from tests.pages import product_page
+from figurevault.services.search_parser import SearchHit, SearchPage
+from tests.pages import product_page, search_page, search_row
 
 BASE_URL = "http://127.0.0.1:47800"
 ORIGIN = {"Origin": BASE_URL}
@@ -33,12 +35,22 @@ SHOP_URL = "https://maniahouse.co.kr/product/detail.html?product_no={}"
 class FakeFetcher:
     def __init__(self) -> None:
         self.calls: list[int] = []
+        self.by_user: list[bool] = []
+        self.searches: list[str] = []
+        self.search_page = SearchPage(total=0, hits=[])
         self.error: Exception | None = None
         self.sold_out = False
         self.paused = False
 
-    async def fetch_product(self, product_no: int) -> ProductInfo:
+    async def search_products(self, keyword: str) -> SearchPage:
+        self.searches.append(keyword)
+        if self.error is not None:
+            raise self.error
+        return self.search_page
+
+    async def fetch_product(self, product_no: int, *, by_user: bool = False) -> ProductInfo:
         self.calls.append(product_no)
+        self.by_user.append(by_user)
         if self.error is not None:
             raise self.error
         return ProductInfo(
@@ -50,7 +62,7 @@ class FakeFetcher:
         )
 
     def requests_today(self) -> int:
-        return len(self.calls)
+        return len(self.calls) + len(self.searches)
 
     def paused_today(self) -> bool:
         return self.paused
@@ -471,3 +483,177 @@ def test_register_through_real_fetcher(settings: Settings) -> None:
     assert collector == {"requests_today": 1, "daily_limit": 100, "paused_today": False}
     assert count(settings, FetchLog) == 1
     assert count(settings, PriceSnapshot) == 1
+
+
+# --- 이름 검색 ---
+
+
+def search(client: TestClient, keyword) -> httpx.Response:
+    return client.post("/api/search", json={"keyword": keyword}, headers=ORIGIN)
+
+
+def hit(product_no: int, **changes) -> SearchHit:
+    values = {
+        "product_no": product_no,
+        "name": f"검색된 피규어 {product_no}",
+        "image_url": "https://maniahouse.co.kr/web/product/medium/sample.jpg",
+        "price": 50_000,
+    }
+    return SearchHit(**{**values, **changes})
+
+
+def test_search_returns_shop_results(client: TestClient, fetcher: FakeFetcher) -> None:
+    fetcher.search_page = SearchPage(
+        total=2850, hits=[hit(2001), hit(2002, image_url=None, price=None)]
+    )
+
+    response = search(client, "  넨도로이드   미쿠 ")
+
+    assert response.status_code == 200
+    assert fetcher.searches == ["넨도로이드 미쿠"]
+    assert response.json() == {
+        "keyword": "넨도로이드 미쿠",
+        "total": 2850,
+        "results": [
+            {
+                "product_no": 2001,
+                "name": "검색된 피규어 2001",
+                "image_url": "https://maniahouse.co.kr/web/product/medium/sample.jpg",
+                "price": 50_000,
+                "shop_url": SHOP_URL.format(2001),
+                "registered": False,
+            },
+            {
+                "product_no": 2002,
+                "name": "검색된 피규어 2002",
+                "image_url": None,
+                "price": None,
+                "shop_url": SHOP_URL.format(2002),
+                "registered": False,
+            },
+        ],
+    }
+
+
+def test_search_marks_registered_products(client: TestClient, fetcher: FakeFetcher) -> None:
+    register(client, 2002)
+    fetcher.search_page = SearchPage(total=2, hits=[hit(2001), hit(2002)])
+
+    results = search(client, "미쿠").json()["results"]
+
+    assert [(row["product_no"], row["registered"]) for row in results] == [
+        (2001, False),
+        (2002, True),
+    ]
+
+
+def test_search_result_registers_with_its_address(client: TestClient, fetcher: FakeFetcher) -> None:
+    fetcher.search_page = SearchPage(total=1, hits=[hit(2001)])
+    shop_url = search(client, "미쿠").json()["results"][0]["shop_url"]
+
+    response = client.post("/api/items", json={"url": shop_url}, headers=ORIGIN)
+
+    assert response.status_code == 201
+    assert response.json()["product_no"] == 2001
+    assert search(client, "미쿠").json()["results"][0]["registered"] is True
+
+
+def test_search_saves_nothing(client: TestClient, fetcher: FakeFetcher, settings: Settings) -> None:
+    fetcher.search_page = SearchPage(total=1, hits=[hit(2001)])
+
+    search(client, "미쿠")
+
+    assert count(settings, Item) == 0
+    assert count(settings, PriceSnapshot) == 0
+
+
+def test_search_without_results(client: TestClient) -> None:
+    assert search(client, "없는 이름").json() == {"keyword": "없는 이름", "total": 0, "results": []}
+
+
+def test_search_counts_as_a_request(client: TestClient) -> None:
+    search(client, "미쿠")
+
+    assert client.get("/api/collector").json()["requests_today"] == 1
+
+
+def test_registration_is_marked_as_a_user_request(client: TestClient, fetcher: FakeFetcher) -> None:
+    register(client, 1001)
+
+    assert fetcher.by_user == [True]
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "code"),
+    [
+        (DailyLimitReached(), 429, "daily_limit"),
+        (ShopRefused(), 503, "shop_refused"),
+        (FetchFailed("내부 설명"), 502, "fetch_failed"),
+        (SearchParseFailed("내부 설명"), 502, "search_parse_failed"),
+    ],
+)
+def test_search_errors_are_reported(
+    client: TestClient, fetcher: FakeFetcher, error: AppError, status: int, code: str
+) -> None:
+    fetcher.error = error
+
+    response = search(client, "미쿠")
+
+    assert response.status_code == status
+    assert response.json()["error"]["code"] == code
+    assert "내부 설명" not in response.text
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"keyword": None},
+        {"keyword": 5},
+        {"keyword": ""},
+        {"keyword": "   "},
+        {"keyword": "가" * 51},
+        {"keyword": "a\u0000b"},
+        {"keyword": "미쿠", "page": 2},
+        [],
+        "text",
+    ],
+)
+def test_search_validates_body(client: TestClient, fetcher: FakeFetcher, body) -> None:
+    response = client.post("/api/search", json=body, headers=ORIGIN)
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+    assert fetcher.searches == []
+
+
+@pytest.mark.parametrize("headers", [{}, {"Origin": "https://evil.example"}, {"Origin": "null"}])
+def test_search_from_another_origin_is_refused(
+    client: TestClient, fetcher: FakeFetcher, headers: dict
+) -> None:
+    response = client.post("/api/search", json={"keyword": "미쿠"}, headers=headers)
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "forbidden"
+    assert fetcher.searches == []
+
+
+def test_search_is_not_offered_as_a_plain_link(client: TestClient, fetcher: FakeFetcher) -> None:
+    # 다른 사이트의 이미지 태그나 링크로는 샵 요청을 일으킬 수 없어야 한다.
+    response = client.get("/api/search", params={"keyword": "미쿠"})
+
+    assert response.status_code == 405
+    assert fetcher.searches == []
+
+
+def test_search_through_real_fetcher(settings: Settings) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/product/search.html"
+        return httpx.Response(200, text=search_page([search_row(3001), search_row(3002)]))
+
+    app = create_app(settings, transport=httpx.MockTransport(handle))
+    with TestClient(app, base_url=BASE_URL) as test_client:
+        body = search(test_client, "시험").json()
+
+    assert [row["product_no"] for row in body["results"]] == [3001, 3002]
+    assert body["total"] == 2

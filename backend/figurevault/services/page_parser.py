@@ -75,7 +75,7 @@ def _parse(html: str, expected_product_no: int) -> ProductInfo:
     return ProductInfo(
         product_no=expected_product_no,
         name=name,
-        image_url=_safe_image_url(meta.get("og:image")),
+        image_url=safe_image_url(meta.get("og:image")),
         price=_read_price(meta),
         sold_out=_read_sold_out(soup),
     )
@@ -119,7 +119,7 @@ def _to_price(amount: str | None, currency: str | None) -> int | None:
     return value
 
 
-def _safe_image_url(url: str | None) -> str | None:
+def safe_image_url(url: str | None) -> str | None:
     """https이고 샵 도메인일 때만 저장한다. 아니면 이미지 없이 등록한다."""
     if not url or len(url) > IMAGE_URL_MAX_LENGTH or not url.isascii():
         return None

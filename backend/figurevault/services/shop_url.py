@@ -1,21 +1,22 @@
-"""상품 주소 검증 (README 9.1).
+"""상품 주소 검증과 샵에 요청할 주소 (README 9.1).
 
 사용자가 붙여 넣은 주소는 요청에 쓰지 않는다. 주소에서 상품 번호만 뽑고,
-요청할 주소는 고정된 형식으로 여기서 만든다.
+요청할 주소는 고정된 형식으로 여기서 만든다. 검색어도 값으로만 넣는다.
 """
 
 from __future__ import annotations
 
 import re
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from figurevault.config import SHOP_HOST
-from figurevault.errors import InvalidShopUrl
+from figurevault.config import SEARCH_KEYWORD_MAX_LENGTH, SHOP_HOST
+from figurevault.errors import InvalidShopUrl, InvalidValue
 
 URL_MAX_LENGTH = 2000
 PRODUCT_NO_MAX_DIGITS = 9
 
 _DETAIL_PATH = "/product/detail.html"
+_SEARCH_PATH = "/product/search.html"
 # /product/<상품명>/<번호>/ 또는 그 뒤에 category/... 가 붙은 형식
 _NAMED_PATH = re.compile(r"/product/[^/]+/([0-9]+)(?:/.*)?")
 _DIGITS = re.compile(r"[0-9]+")
@@ -74,3 +75,21 @@ def build_product_url(product_no: int) -> str:
     if isinstance(product_no, bool) or not isinstance(product_no, int) or product_no <= 0:
         raise ValueError("상품 번호는 양의 정수여야 한다")
     return f"https://{SHOP_HOST}{_DETAIL_PATH}?product_no={product_no}"
+
+
+def normalize_keyword(keyword: str) -> str:
+    """검색어의 앞뒤 공백을 빼고 이어진 공백을 하나로 줄인다. 쓸 수 없는 값이면 InvalidValue."""
+    if not isinstance(keyword, str):
+        raise InvalidValue("검색어가 문자열이 아님")
+    if any((ord(ch) < 0x20 and not ch.isspace()) or ord(ch) == 0x7F for ch in keyword):
+        raise InvalidValue("검색어에 제어 문자")
+    cleaned = " ".join(keyword.split())
+    if not cleaned or len(cleaned) > SEARCH_KEYWORD_MAX_LENGTH:
+        raise InvalidValue("검색어 길이")
+    return cleaned
+
+
+def build_search_url(keyword: str) -> str:
+    """샵의 검색 결과 첫 페이지 주소. 검색어는 쿼리 값 하나로만 들어간다."""
+    cleaned = normalize_keyword(keyword)
+    return f"https://{SHOP_HOST}{_SEARCH_PATH}?keyword={quote(cleaned, safe='')}"

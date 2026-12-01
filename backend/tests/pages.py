@@ -133,3 +133,75 @@ def product_group(name: str, variants: list[tuple[str, int, str]]) -> dict:
             for label, amount, state in variants
         ],
     }
+
+
+SEARCH_IMAGE = "//maniahouse.co.kr/web/product/medium/202611/sample.jpg"
+
+
+def search_row(
+    product_no: int = 1001,
+    *,
+    name: str | None = "[예약판매] 시험용 피규어",
+    price: str | None = "12,300원",
+    image: str | None = SEARCH_IMAGE,
+    link_product_no: int | None = None,
+) -> str:
+    """검색 결과 한 줄. 2026-12-01에 확인한 매니아하우스 검색 페이지의 구조를 본떴다."""
+    href = f"/product/detail.html?product_no={link_product_no or product_no}&amp;cate_no=45"
+    parts = [f'<li id="anchorBoxId_{product_no}" class="item xans-record-"><div class="box">']
+    if image is not None:
+        parts.append(
+            f'<a href="{href}"><img src="{escape(image, quote=True)}" alt="" class="thumb"/></a>'
+        )
+    parts.append('<div class="status"><div class="icon"><img src="/web/upload/icon.gif" alt="" />')
+    parts.append("</div></div>")
+    if name is not None:
+        parts.append(
+            f'<p class="name"><a href="{href}"><span style="font-size:12px;">{name}</span></a></p>'
+        )
+    parts.append('<span class="grid displaynone"></span>')
+    if price is not None:
+        parts.append(f'<strong class="grid" >{price} </strong>')
+    parts.append('<strong class="grid"> </strong><span class="grid">시험용 제조사</span>')
+    parts.append("</div></li>")
+    return "".join(parts)
+
+
+def search_page(
+    rows: list[str] | None = None,
+    *,
+    total: int | str | None = "auto",
+    no_data: str | None = "auto",
+) -> str:
+    """검색 결과 페이지 HTML.
+
+    total: "auto"는 줄 수, None이면 결과 수 문단을 넣지 않는다.
+    no_data: "auto"는 줄이 없을 때만 보이게, "shown"·"hidden"은 그대로, None이면 넣지 않는다.
+    """
+    rows = [search_row(1001), search_row(1002)] if rows is None else rows
+    shown_total = len(rows) if total == "auto" else total
+    if no_data == "auto":
+        no_data = "hidden" if rows else "shown"
+
+    body = [
+        # 실제 페이지에는 메뉴와 공지에도 li가 있다.
+        '<ul><li class="xans-record-"><a href="/product/list.html?cate_no=45">예약</a></li></ul>'
+    ]
+    if shown_total is not None:
+        body.append(
+            '<div class="searchResult"><p class="record">총 '
+            f"<strong>{shown_total}</strong> 개 의 상품이 검색되었습니다.</p></div>"
+        )
+    if no_data is not None:
+        hidden = "displaynone" if no_data == "hidden" else ""
+        body.append(f'<p class="noData {hidden}">검색결과가 없습니다.</p>')
+    if rows:
+        body.append(
+            '<div class="xans-element- xans-search xans-search-result">'
+            '<ul class="prdList column4">' + "".join(rows) + "</ul></div>"
+        )
+    return (
+        '<!DOCTYPE html><html><head><meta charset="utf-8" /><title>시험용 샵</title></head><body>'
+        + "".join(body)
+        + "</body></html>"
+    )

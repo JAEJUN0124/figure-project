@@ -2,8 +2,13 @@ from __future__ import annotations
 
 import pytest
 
-from figurevault.errors import InvalidShopUrl
-from figurevault.services.shop_url import build_product_url, extract_product_no
+from figurevault.errors import InvalidShopUrl, InvalidValue
+from figurevault.services.shop_url import (
+    build_product_url,
+    build_search_url,
+    extract_product_no,
+    normalize_keyword,
+)
 
 
 @pytest.mark.parametrize(
@@ -116,3 +121,35 @@ def test_request_url_ignores_everything_but_the_number() -> None:
 def test_request_url_needs_positive_integer(value) -> None:
     with pytest.raises(ValueError):
         build_product_url(value)
+
+
+# --- 검색 주소 ---
+
+
+def test_search_url_is_fixed_and_carries_only_the_keyword() -> None:
+    assert (
+        build_search_url("넨도로이드 미쿠") == "https://maniahouse.co.kr/product/search.html"
+        "?keyword=%EB%84%A8%EB%8F%84%EB%A1%9C%EC%9D%B4%EB%93%9C%20%EB%AF%B8%EC%BF%A0"
+    )
+
+
+def test_search_keyword_cannot_add_other_query_values_or_paths() -> None:
+    url = build_search_url("a&page=9#x/../y?z=1")
+
+    assert url == (
+        "https://maniahouse.co.kr/product/search.html?keyword=a%26page%3D9%23x%2F..%2Fy%3Fz%3D1"
+    )
+
+
+def test_keyword_spaces_are_trimmed_and_collapsed() -> None:
+    assert normalize_keyword("  넨도로이드 \t  미쿠\n") == "넨도로이드 미쿠"
+
+
+@pytest.mark.parametrize("keyword", ["", "   ", "\n\t", "가" * 51, "a\x00b", "a\x7fb", None, 5])
+def test_unusable_keywords_are_rejected(keyword) -> None:
+    with pytest.raises(InvalidValue):
+        build_search_url(keyword)
+
+
+def test_keyword_at_the_length_limit_is_accepted() -> None:
+    assert normalize_keyword("가" * 50) == "가" * 50
