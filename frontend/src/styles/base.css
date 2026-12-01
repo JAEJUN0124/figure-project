@@ -1,0 +1,356 @@
+/* 모든 화면이 함께 쓰는 바탕, 화면 틀, 조작 요소. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-width: 20rem;
+  background: var(--white);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: var(--text-md);
+  line-height: 1.5;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+h1,
+h2,
+p,
+ul {
+  margin: 0;
+}
+
+ul {
+  padding: 0;
+  list-style: none;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.icon {
+  flex: none;
+}
+
+/* --- 화면 틀: 검은 상단 띠와 흰 본문 --- */
+
+.band {
+  padding: var(--band-pad-top) var(--gutter) var(--band-pad-bottom);
+  background: var(--black);
+  color: var(--white);
+}
+
+.band :focus-visible {
+  outline-color: var(--white);
+}
+
+.band__inner,
+.body__inner {
+  display: flex;
+  flex-direction: column;
+  max-width: var(--page-width);
+  margin: 0 auto;
+}
+
+.band__inner {
+  gap: var(--band-gap);
+}
+
+.band__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 24px;
+}
+
+.brand {
+  font-size: var(--text-lg);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.body {
+  padding: var(--body-pad-top) var(--gutter) var(--body-pad-bottom);
+}
+
+.body__inner {
+  gap: var(--body-gap);
+}
+
+/* --- 아이콘만 있는 버튼과 링크 --- */
+
+.icon-button {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--hit);
+  height: var(--hit);
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--icon);
+}
+
+/* 누르는 자리는 44px이지만 테두리는 아이콘 가까이에 그린다. */
+.icon-button:focus-visible {
+  outline-offset: -8px;
+}
+
+.icon-button:hover,
+.icon-button--strong {
+  color: var(--ink);
+}
+
+/* --- 글자로만 된 고르기 줄 (상태, 기간, 연도) --- */
+
+.text-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 28px;
+}
+
+.text-filters__item {
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  height: var(--hit);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.text-filters__item:hover,
+.text-filters__item[aria-pressed='true'] {
+  color: var(--ink);
+}
+
+.text-filters__item[aria-pressed='true'] {
+  font-weight: 700;
+}
+
+/* 고른 항목이 굵어져도 옆 항목이 밀리지 않게 굵은 글자의 너비를 미리 잡아 둔다. */
+.text-filters__item::after {
+  content: attr(data-text);
+  height: 0;
+  overflow: hidden;
+  font-weight: 700;
+  visibility: hidden;
+}
+
+.text-filters__count {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- 고르기 메뉴: 글자 버튼을 누르면 검은 메뉴가 뜬다 --- */
+
+.menu {
+  position: relative;
+  flex: none;
+}
+
+.menu__button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: var(--hit);
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.menu__button .icon {
+  color: var(--icon);
+}
+
+.menu__list {
+  position: absolute;
+  z-index: 10;
+  top: calc(100% + 4px);
+  left: -14px;
+  display: flex;
+  flex-direction: column;
+  width: 168px;
+  padding: 6px;
+  border-radius: var(--radius);
+  background: var(--black);
+  /* 초점은 메뉴 전체가 갖고, 지금 가리키는 항목은 바탕색으로 보인다. */
+  outline: none;
+}
+
+.menu__option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--hit);
+  padding: 0 14px;
+  border-radius: 6px;
+  color: var(--on-black-dim);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.menu__list--up {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
+.menu__option.is-active {
+  background: var(--on-black-fill-strong);
+  color: var(--white);
+}
+
+/* 키보드로 옮길 때는 가리키는 항목을 테두리로도 보인다. 바탕색만으로는 구분이 약하다. */
+.menu__list:focus-visible .menu__option.is-active {
+  outline: 2px solid var(--white);
+  outline-offset: -2px;
+}
+
+.menu__option[aria-selected='true'] {
+  color: var(--white);
+  font-weight: 700;
+}
+
+/* --- 스위치 --- */
+
+.switch {
+  flex: none;
+  display: flex;
+  align-items: center;
+  width: var(--hit);
+  height: var(--hit);
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+}
+
+.switch__track {
+  display: block;
+  width: 40px;
+  height: 22px;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--icon);
+}
+
+.switch__thumb {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--white);
+}
+
+.switch[aria-checked='true'] .switch__track {
+  background: var(--green);
+}
+
+.switch[aria-checked='true'] .switch__thumb {
+  transform: translateX(18px);
+}
+
+/* --- 상품 이미지 --- */
+
+.thumb {
+  flex: none;
+  display: block;
+  width: 64px;
+  height: 64px;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--fill-strong);
+}
+
+.thumb__image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* --- 흰 바탕의 주 버튼 --- */
+
+.button-dark {
+  height: 52px;
+  padding: 0 28px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--black);
+  color: var(--white);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.button-dark:hover {
+  background: var(--on-black-fill-strong);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .icon-button,
+  .text-filters__item,
+  .button-dark {
+    transition:
+      color 120ms ease-out,
+      background-color 120ms ease-out;
+  }
+
+  .switch__track {
+    transition: background-color 120ms ease-out;
+  }
+
+  .switch__thumb {
+    transition: transform 120ms ease-out;
+  }
+}

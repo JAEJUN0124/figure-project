@@ -1,0 +1,76 @@
+// 화면 표시용 문자열을 만드는 순수 함수.
+
+const priceFormat = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 0 });
+
+const exactTimeFormat = new Intl.DateTimeFormat('ko-KR', {
+  year: 'numeric',
+  month: 'long',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+/** 32900 → `32,900`. 단위(원)는 화면에서 따로 붙인다. */
+export function formatAmount(price: number): string {
+  return priceFormat.format(price);
+}
+
+function parseTime(iso: string): number | null {
+  const time = Date.parse(iso);
+  return Number.isNaN(time) ? null : time;
+}
+
+function pad(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+/** 그 시각이 속한 날의 0시(PC의 현지 시각). */
+function startOfDay(time: number): number {
+  const date = new Date(time);
+  date.setHours(0, 0, 0, 0);
+  return date.getTime();
+}
+
+/**
+ * 지난 시간을 `3시간 전`처럼 적는다. 하루가 넘으면 달력 날짜로 세어 `어제`, `3일 전`으로 적고,
+ * 30일부터는 날짜(`2026.10.01`)로 적는다. 읽을 수 없는 값이면 null.
+ */
+export function formatRelativeTime(iso: string, now: number): string | null {
+  const time = parseTime(iso);
+  if (time === null) {
+    return null;
+  }
+  const elapsed = now - time;
+  if (elapsed < MINUTE) {
+    // PC 시계가 조금 어긋나 미래로 보이는 값도 여기로 온다.
+    return '방금';
+  }
+  if (elapsed < HOUR) {
+    return `${Math.floor(elapsed / MINUTE)}분 전`;
+  }
+  // 서머타임으로 하루가 23시간이나 25시간인 날이 있어 반올림한다.
+  const days = Math.round((startOfDay(now) - startOfDay(time)) / DAY);
+  // 25시간인 날에는 24시간이 지나도 같은 날짜일 수 있다.
+  if (elapsed < DAY || days < 1) {
+    return `${Math.floor(elapsed / HOUR)}시간 전`;
+  }
+  if (days === 1) {
+    return '어제';
+  }
+  if (days < 30) {
+    return `${days}일 전`;
+  }
+  const date = new Date(time);
+  return `${date.getFullYear()}.${pad(date.getMonth() + 1)}.${pad(date.getDate())}`;
+}
+
+/** 마우스를 올렸을 때 보여 줄 정확한 시각(PC의 현지 시각). 읽을 수 없는 값이면 null. */
+export function formatExactTime(iso: string): string | null {
+  const time = parseTime(iso);
+  return time === null ? null : exactTimeFormat.format(time);
+}

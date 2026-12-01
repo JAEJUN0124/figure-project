@@ -1,0 +1,64 @@
+/*
+ * 색, 글자, 간격의 기준 값.
+ * 검은 상단 띠와 흰 본문을 섞어 쓰고, 색은 뜻이 있을 때만 쓴다.
+ * 빨강은 품절과 오류, 초록은 추적 켜짐이다.
+ */
+:root {
+  color-scheme: light;
+
+  --black: #0e0e0e; /* 상단 띠, 메뉴, 흰 바탕의 주 버튼 */
+  --white: #ffffff;
+  --ink: #111111;
+  --muted: #767676; /* 흰 바탕의 보조 글자 */
+  --icon: #8a8a8a; /* 아이콘, 꺼진 스위치 */
+  --fill: #f2f2f2; /* 흰 바탕의 입력칸 */
+  --fill-strong: #ececec; /* 이미지 자리, 불러오는 중 표시 */
+
+  /* 검은 바탕 위에서 쓰는 값 */
+  --on-black-muted: #9a9a9a;
+  --on-black-dim: #b5b5b5;
+  --on-black-fill: #1f1f1f;
+  --on-black-fill-strong: #2a2a2a;
+
+  --red: #d92d20;
+  --red-on-black: #ff5247;
+  --green: #16a34a;
+
+  /* 글꼴 파일은 앱에 함께 넣는다. 보안 헤더가 외부 글꼴을 막는다. */
+  --font:
+    'Noto Sans KR Variable', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui,
+    sans-serif;
+
+  --text-xs: 0.8125rem; /* 13px */
+  --text-sm: 0.875rem; /* 14px */
+  --text-md: 0.9375rem; /* 15px */
+  --text-lg: 1rem; /* 16px */
+  --text-xl: 1.25rem; /* 20px */
+
+  --radius: 10px;
+  --hit: 44px; /* 누르는 자리의 최소 크기 */
+
+  --page-width: 960px;
+  --gutter: 32px;
+  --band-pad-top: 36px;
+  --band-pad-bottom: 52px;
+  --band-gap: 40px;
+  --body-pad-top: 48px;
+  --body-pad-bottom: 72px;
+  --body-gap: 36px;
+  --field-height: 56px;
+}
+
+/* 좁은 화면에서는 여백과 입력칸을 줄인다. */
+@media (max-width: 599.98px) {
+  :root {
+    --gutter: 20px;
+    --band-pad-top: 24px;
+    --band-pad-bottom: 36px;
+    --band-gap: 28px;
+    --body-pad-top: 32px;
+    --body-pad-bottom: 56px;
+    --body-gap: 24px;
+    --field-height: 52px;
+  }
+}

@@ -1,0 +1,77 @@
+import { describe, expect, it } from 'vitest';
+import { formatAmount, formatExactTime, formatRelativeTime } from './format';
+
+describe('formatAmount', () => {
+  it('천 단위로 끊는다', () => {
+    expect(formatAmount(32900)).toBe('32,900');
+    expect(formatAmount(499000)).toBe('499,000');
+    expect(formatAmount(10000000)).toBe('10,000,000');
+  });
+
+  it('천 원 미만은 쉼표 없이 적는다', () => {
+    expect(formatAmount(1)).toBe('1');
+    expect(formatAmount(900)).toBe('900');
+  });
+});
+
+describe('formatRelativeTime', () => {
+  const now = Date.parse('2026-11-30T12:00:00Z');
+  const ago = (ms: number) => new Date(now - ms).toISOString();
+  const MINUTE = 60_000;
+  const HOUR = 60 * MINUTE;
+  const DAY = 24 * HOUR;
+
+  it('1분이 안 되면 방금', () => {
+    expect(formatRelativeTime(ago(0), now)).toBe('방금');
+    expect(formatRelativeTime(ago(59_000), now)).toBe('방금');
+  });
+
+  it('미래로 보이는 시각도 방금', () => {
+    expect(formatRelativeTime(ago(-5 * MINUTE), now)).toBe('방금');
+  });
+
+  it('하루가 안 되면 분, 시간 단위로 내림한다', () => {
+    expect(formatRelativeTime(ago(MINUTE), now)).toBe('1분 전');
+    expect(formatRelativeTime(ago(59 * MINUTE + 59_000), now)).toBe('59분 전');
+    expect(formatRelativeTime(ago(HOUR), now)).toBe('1시간 전');
+    expect(formatRelativeTime(ago(3 * HOUR + 40 * MINUTE), now)).toBe('3시간 전');
+    expect(formatRelativeTime(ago(23 * HOUR + 59 * MINUTE), now)).toBe('23시간 전');
+  });
+
+  it('하루가 넘으면 어제, 며칠 전으로 적는다', () => {
+    expect(formatRelativeTime(ago(DAY), now)).toBe('어제');
+    expect(formatRelativeTime(ago(2 * DAY), now)).toBe('2일 전');
+    expect(formatRelativeTime(ago(29 * DAY), now)).toBe('29일 전');
+  });
+
+  it('하루가 넘은 시각은 지난 시간이 아니라 달력 날짜로 센다', () => {
+    // PC의 현지 시각으로 30일 0시 30분에 보면, 28일 23시 30분은 25시간 전이지만 그저께다.
+    const localNow = new Date(2026, 10, 30, 0, 30).getTime();
+    const dayBeforeYesterday = new Date(2026, 10, 28, 23, 30).toISOString();
+    const yesterday = new Date(2026, 10, 29, 0, 10).toISOString();
+    expect(formatRelativeTime(dayBeforeYesterday, localNow)).toBe('2일 전');
+    expect(formatRelativeTime(yesterday, localNow)).toBe('어제');
+  });
+
+  it('30일부터는 날짜로 적는다', () => {
+    expect(formatRelativeTime(ago(30 * DAY), now)).toMatch(/^2026\.1[01]\.\d{2}$/);
+    expect(formatRelativeTime(ago(45 * DAY), now)).toMatch(/^2026\.10\.\d{2}$/);
+  });
+
+  it('API가 주는 초 단위 UTC 문자열을 읽는다', () => {
+    expect(formatRelativeTime('2026-11-30T09:00:00Z', now)).toBe('3시간 전');
+  });
+
+  it('읽을 수 없는 값이면 null', () => {
+    expect(formatRelativeTime('어제', now)).toBeNull();
+    expect(formatExactTime('')).toBeNull();
+  });
+});
+
+describe('formatExactTime', () => {
+  it('연월일과 시분을 담는다', () => {
+    const text = formatExactTime('2026-11-30T04:00:12Z');
+    expect(text).toContain('2026년');
+    expect(text).toMatch(/\d{1,2}:\d{2}/);
+  });
+});
