@@ -20,6 +20,11 @@
   --on-black-fill: #1f1f1f;
   --on-black-fill-strong: #2a2a2a;
 
+  /* 상단 띠의 아래쪽: 두 모서리를 둥글게 깎고, 흰 본문과 닿는 좁은 구간만 진한 회색으로 밝힌다. */
+  --band-radius: 28px;
+  --band-edge: 48px; /* 회색에서 검정으로 바뀌는 구간의 높이. 띠의 아래 여백보다 작아야 한다. */
+  --band-edge-color: #333333;
+
   --red: #d92d20;
   --red-on-black: #ff5247;
   --green: #16a34a;
@@ -55,6 +60,8 @@
     --gutter: 20px;
     --band-pad-top: 24px;
     --band-pad-bottom: 36px;
+    --band-radius: 22px;
+    --band-edge: 32px;
     --band-gap: 28px;
     --body-pad-top: 32px;
     --body-pad-bottom: 56px;

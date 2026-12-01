@@ -78,7 +78,9 @@ button:disabled {
 
 .band {
   padding: var(--band-pad-top) var(--gutter) var(--band-pad-bottom);
-  background: var(--black);
+  border-radius: 0 0 var(--band-radius) var(--band-radius);
+  background: var(--black)
+    linear-gradient(to top, var(--band-edge-color) 0, var(--black) var(--band-edge));
   color: var(--white);
 }
 
@@ -118,6 +120,43 @@ button:disabled {
 
 .body__inner {
   gap: var(--body-gap);
+}
+
+/* --- 검은 띠 안의 스크롤 영역: 길 없이 얇은 회색 막대만 보인다 --- */
+
+.scroll-on-black {
+  overflow-y: auto;
+}
+
+/* 잡는 자리는 16px이고, 보이는 막대는 그 가운데 4px이다. */
+.scroll-on-black::-webkit-scrollbar {
+  width: 16px;
+}
+
+.scroll-on-black::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.scroll-on-black::-webkit-scrollbar-thumb {
+  min-height: var(--hit);
+  border: 6px solid transparent;
+  border-radius: 8px;
+  background-color: var(--icon);
+  background-clip: content-box;
+}
+
+.scroll-on-black::-webkit-scrollbar-thumb:hover,
+.scroll-on-black::-webkit-scrollbar-thumb:active {
+  border-width: 5px;
+  background-color: var(--on-black-dim);
+}
+
+/* 위 방식을 모르는 브라우저(Firefox)에는 표준 속성으로 가장 가까운 모양을 준다. */
+@supports not selector(::-webkit-scrollbar) {
+  .scroll-on-black {
+    scrollbar-width: thin;
+    scrollbar-color: var(--icon) transparent;
+  }
 }
 
 /* --- 아이콘만 있는 버튼과 링크 --- */

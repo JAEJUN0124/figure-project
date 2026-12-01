@@ -20,6 +20,17 @@ export function formatAmount(price: number): string {
   return priceFormat.format(price);
 }
 
+/**
+ * 검색 결과 수. 샵의 전체 결과가 보여 준 것보다 많으면 `2,850개 중 21개`, 아니면 `5개`.
+ * 전체 수를 모르면(null) 보여 준 수만 적는다.
+ */
+export function formatResultCount(total: number | null, shown: number): string {
+  if (total !== null && total > shown) {
+    return `${formatAmount(total)}개 중 ${formatAmount(shown)}개`;
+  }
+  return `${formatAmount(shown)}개`;
+}
+
 function parseTime(iso: string): number | null {
   const time = Date.parse(iso);
   return Number.isNaN(time) ? null : time;

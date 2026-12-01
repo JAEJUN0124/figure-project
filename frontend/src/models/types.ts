@@ -37,7 +37,25 @@ export interface CollectorStatus {
   paused_today: boolean;
 }
 
+/** 샵 검색 결과의 한 줄. `price`는 결과에 표시된 값으로 참고용이다. */
+export interface SearchHit {
+  product_no: number;
+  name: string;
+  image_url: string | null;
+  price: number | null;
+  shop_url: string;
+  registered: boolean;
+}
+
+/** POST /api/search의 응답. `total`은 샵이 알려 준 전체 결과 수이고 모르면 null. */
+export interface SearchResults {
+  keyword: string;
+  total: number | null;
+  results: SearchHit[];
+}
+
 export const NAME_MAX_LENGTH = 200;
+export const SEARCH_KEYWORD_MAX_LENGTH = 50;
 
 export function isItemStatus(value: unknown): value is ItemStatus {
   return (ITEM_STATUSES as readonly unknown[]).includes(value);

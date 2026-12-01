@@ -34,10 +34,11 @@ export function useListScreen(): ListScreen {
     [addItem],
   );
 
-  // 실패한 등록도 샵 요청을 쓸 수 있으므로 끝나면 요청 수를 다시 읽는다.
+  // 검색과 실패한 등록도 샵 요청을 쓸 수 있으므로 끝나면 요청 수를 다시 읽는다.
   const registration = useRegistration({
     onRegistered: handleRegistered,
     onSettled: refreshCollector,
+    announce: setNotice,
   });
 
   const reload = useCallback(() => {

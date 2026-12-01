@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatAmount, formatExactTime, formatRelativeTime } from './format';
+import { formatAmount, formatExactTime, formatRelativeTime, formatResultCount } from './format';
 
 describe('formatAmount', () => {
   it('천 단위로 끊는다', () => {
@@ -73,5 +73,17 @@ describe('formatExactTime', () => {
     const text = formatExactTime('2026-11-30T04:00:12Z');
     expect(text).toContain('2026년');
     expect(text).toMatch(/\d{1,2}:\d{2}/);
+  });
+});
+
+describe('formatResultCount', () => {
+  it('전체가 더 많으면 전체 수와 보여 준 수를 함께 적는다', () => {
+    expect(formatResultCount(2850, 21)).toBe('2,850개 중 21개');
+  });
+
+  it('전체를 다 보여 줬거나 전체 수를 모르면 보여 준 수만 적는다', () => {
+    expect(formatResultCount(5, 5)).toBe('5개');
+    expect(formatResultCount(null, 21)).toBe('21개');
+    expect(formatResultCount(3, 21)).toBe('21개');
   });
 });
