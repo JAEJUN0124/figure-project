@@ -1,4 +1,4 @@
-"""로컬 서버 보호(README 9.2, 9.3)를 확인한다."""
+"""로컬 서버 보호(기획서 9.2, 9.3)를 확인한다."""
 
 from __future__ import annotations
 

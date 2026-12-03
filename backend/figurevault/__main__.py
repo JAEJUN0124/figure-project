@@ -1,7 +1,7 @@
 """실행 진입점: `python -m figurevault`
 
 서버를 127.0.0.1의 고정 포트에 띄우고 브라우저를 연다. 포트가 이미 쓰이고 있으면
-다른 포트로 옮기지 않는다 (README 9.2).
+다른 포트로 옮기지 않는다 (기획서 9.2).
 """
 
 from __future__ import annotations

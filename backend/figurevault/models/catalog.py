@@ -1,4 +1,4 @@
-"""상품 규칙: 등록, 목록, 상태·추적·이름 변경 (README F-01, F-02)."""
+"""상품 규칙: 등록, 목록, 상태·추적·이름 변경 (기획서 F-01, F-02)."""
 
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ class StatusTotal:
 
 @dataclass(frozen=True)
 class Overview:
-    """등록한 상품 전체를 합친 값 (README F-05)."""
+    """등록한 상품 전체를 합친 값 (기획서 F-05)."""
 
     by_status: dict[ItemStatus, StatusTotal]
     tracked_count: int

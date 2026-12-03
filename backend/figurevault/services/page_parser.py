@@ -1,4 +1,4 @@
-"""상품 페이지 해석 (README 5.1, 9.3).
+"""상품 페이지 해석 (기획서 5.1, 9.3).
 
 판매가는 메타 태그에서, 품절 여부는 구조화 데이터(JSON-LD)에서 읽는다.
 값을 읽지 못하거나 값이 서로 어긋나면 추정하지 않고 ParseFailed를 낸다.
@@ -96,7 +96,7 @@ def _collect_meta(soup: BeautifulSoup) -> dict[str, str]:
 
 
 def _read_price(meta: dict[str, str]) -> int:
-    """할인가가 있으면 할인가, 없으면 판매가 (README 4장)."""
+    """할인가가 있으면 할인가, 없으면 판매가 (기획서 4장)."""
     list_price = _to_price(meta.get("product:price:amount"), meta.get("product:price:currency"))
     if list_price is None:
         raise ParseFailed("판매가 없음")

@@ -7,7 +7,7 @@ export const SCREEN_LABELS: Record<Screen, string> = {
   stats: '통계',
 };
 
-/** 상태의 화면 표시 이름. README와 화면 설계의 용어를 따른다. */
+/** 상태의 화면 표시 이름. 기획서와 화면 설계의 용어를 따른다. */
 export const STATUS_LABELS: Record<ItemStatus, string> = {
   wishlist: '위시리스트',
   reserved: '예약',
