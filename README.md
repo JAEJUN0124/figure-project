@@ -1,5 +1,7 @@
 # FigureVault
 
+[![CI](https://github.com/JAEJUN0124/figure-project/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/JAEJUN0124/figure-project/actions/workflows/ci.yml)
+
 사고 싶은 피규어를 등록해 두고 가격과 품절 여부를 지켜보는 개인용 도구다. 매니아하우스 한 곳의 상품을 다루고, 내 PC에서만 돌며, 기록도 내 PC에만 남는다.
 
 상품 이름으로 찾거나 상품 주소를 붙여 넣으면 등록된다. 등록한 상품은 위시리스트·예약·보유로 나눠 보고, 통계 화면에서 살 것의 합계를 본다.
@@ -102,6 +104,7 @@ python -m venv .venv
 - 기록은 저장소 폴더가 아니라 사용자 데이터 폴더에 저장된다. Windows는 `%APPDATA%\FigureVault\`, macOS는 `~/Library/Application Support/FigureVault/`다
 - 기록을 다른 폴더에 두고 시험하려면 환경 변수 `FIGUREVAULT_DATA_DIR`에 폴더를 지정한다
 - 테스트와 린트는 `backend`에서 `python -m pytest`, `python -m ruff check .`로 실행한다
+- 푸시할 때마다 GitHub Actions가 같은 검사와 화면 빌드, 의존성 취약점 점검을 돌린다
 
 ## 구성
 

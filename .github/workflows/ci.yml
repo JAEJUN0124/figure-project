@@ -1,0 +1,102 @@
+# 검사: 푸시할 때마다 테스트, 린트, 화면 빌드, 의존성 취약점 점검을 돌린다 (기획서 9.5).
+#
+# 테스트는 저장해 둔 페이지와 가짜 전송 계층을 쓰므로 샵에 요청을 보내지 않는다.
+# 액션은 버전 태그가 아니라 커밋 해시로 고정한다.
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  # 푸시가 없어도 새로 알려진 취약점을 잡도록 매주 월요일 05:00(한국 시각)에 돌린다.
+  schedule:
+    - cron: '0 20 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Windows 러너에서도 한글 출력이 깨지거나 실패하지 않게 한다.
+  PYTHONUTF8: '1'
+
+jobs:
+  backend:
+    name: 백엔드 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # 배포 대상인 두 OS에서 돌린다 (기획서 6.2).
+        os: [windows-latest, macos-latest]
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.lock
+      - name: 의존성 설치
+        run: python -m pip install -r requirements.lock -e .
+      - name: 린트
+        run: python -m ruff check .
+      - name: 테스트
+        run: python -m pytest
+
+  frontend:
+    name: 프런트엔드
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: 의존성 설치
+        run: npm ci
+      - name: 테스트
+        run: npm test
+      # 빌드가 형식 검사(tsc --noEmit)를 함께 한다.
+      - name: 형식 검사와 빌드
+        run: npm run build
+
+  audit:
+    name: 의존성 취약점 점검
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.lock
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: pip-audit 설치
+        working-directory: backend
+        run: python -m pip install -r requirements.lock
+      # 잠금 파일에 버전이 모두 고정돼 있어 의존성을 다시 풀지 않고 그대로 점검한다.
+      - name: 파이썬 의존성 점검
+        working-directory: backend
+        run: python -m pip_audit -r requirements.lock --no-deps --disable-pip
+      # 높음 이상의 취약점이 있을 때만 실패한다.
+      - name: 프런트엔드 의존성 점검
+        working-directory: frontend
+        run: npm audit --audit-level=high

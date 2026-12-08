@@ -1,0 +1,8 @@
+# 실행 파일을 묶을 때만 쓰는 도구. backend/requirements.lock에 더해 설치한다.
+#   python -m pip install -r backend/requirements.lock -r packaging/requirements-build.txt
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+altgraph==0.17.5
+setuptools==84.2.1
+pefile==2024.8.26 ; sys_platform == "win32"
+pywin32-ctypes==0.2.3 ; sys_platform == "win32"
