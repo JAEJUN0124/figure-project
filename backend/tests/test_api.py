@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
@@ -183,8 +183,9 @@ def test_stats_of_an_empty_list(client: TestClient) -> None:
             "wishlist": {"count": 0, "amount": 0},
             "reserved": {"count": 0, "amount": 0},
         },
-        "owned": {"count": 0},
+        "owned": {"count": 0, "amount": 0, "this_year_amount": 0},
         "changed_items": [],
+        "spending": [],
         "collection": {
             "tracked_count": 0,
             "tracked_limit": 50,
@@ -214,7 +215,7 @@ def test_stats_add_up_items_by_status(client: TestClient, fetcher: FakeFetcher) 
         "reserved": {"count": 1, "amount": 10030},
     }
     # 보유로 바꾼 상품은 살 것에서 빠지고 추적도 꺼진다.
-    assert stats["owned"] == {"count": 1}
+    assert stats["owned"] == {"count": 1, "amount": 0, "this_year_amount": 0}
     assert stats["collection"]["tracked_count"] == 3
     assert stats["collection"]["requests_today"] == 4
     assert stats["collection"]["last_fetched_at"] is not None
@@ -534,6 +535,21 @@ def test_update_unknown_item(client: TestClient) -> None:
         {"tracking": None},
         {"price": 1},
         {"product_no": 5},
+        {"purchase_price": -1},
+        {"purchase_price": 100_000_001},
+        {"purchase_price": "330000"},
+        {"purchase_price": 330000.5},
+        {"purchase_price": True},
+        {"purchase_date": "2026-13-01"},
+        {"purchase_date": "2026-02-30"},
+        {"purchase_date": "20261103"},
+        {"purchase_date": "2026-11-03T00:00:00"},
+        {"purchase_date": 20261103},
+        {"purchase_date": "1999-12-31"},
+        {"purchase_date": (date.today() + timedelta(days=2)).isoformat()},
+        # 하나라도 틀리면 함께 보낸 다른 값도 저장하지 않는다.
+        {"name": "새 이름", "purchase_price": -1},
+        {"purchase_price": 1000, "purchase_date": "1999-12-31"},
     ],
 )
 def test_update_validates_body(client: TestClient, changes: dict) -> None:
@@ -570,6 +586,110 @@ def test_delete_is_not_offered(client: TestClient) -> None:
 
     assert response.status_code == 405
     assert len(client.get("/api/items").json()["items"]) == 1
+
+
+# --- 구매 기록과 지출 ---
+
+
+def test_purchase_record_is_saved(client: TestClient) -> None:
+    item = register(client, 1001).json()
+    assert (item["purchase_price"], item["purchase_date"]) == (None, None)
+    patch(client, item["id"], status="owned")
+
+    response = patch(client, item["id"], purchase_price=330_000, purchase_date="2026-11-03")
+
+    assert response.status_code == 200
+    updated = response.json()
+    assert updated["purchase_price"] == 330_000
+    assert updated["purchase_date"] == "2026-11-03"
+    assert updated["status"] == "owned"
+    assert client.get("/api/items").json()["items"] == [updated]
+
+
+def test_purchase_fields_can_be_sent_one_at_a_time(client: TestClient) -> None:
+    item = register(client, 1001).json()
+
+    patch(client, item["id"], purchase_price=0)
+    updated = patch(client, item["id"], purchase_date=date.today().isoformat()).json()
+
+    # 0원(받은 것)과 오늘 날짜도 받는다.
+    assert updated["purchase_price"] == 0
+    assert updated["purchase_date"] == date.today().isoformat()
+
+
+def test_purchase_record_is_cleared_with_null(client: TestClient) -> None:
+    item = register(client, 1001).json()
+    patch(client, item["id"], purchase_price=330_000, purchase_date="2026-11-03")
+
+    updated = patch(client, item["id"], purchase_price=None, purchase_date=None).json()
+
+    assert (updated["purchase_price"], updated["purchase_date"]) == (None, None)
+
+
+def test_purchase_record_survives_status_changes(client: TestClient) -> None:
+    item = register(client, 1001).json()
+    patch(client, item["id"], status="owned", purchase_price=330_000, purchase_date="2026-11-03")
+
+    updated = patch(client, item["id"], status="wishlist").json()
+
+    assert updated["purchase_price"] == 330_000
+    assert updated["purchase_date"] == "2026-11-03"
+    # 보유가 아닌 상품의 구매 기록은 산 것에 더하지 않는다.
+    assert client.get("/api/stats").json()["owned"] == {
+        "count": 0,
+        "amount": 0,
+        "this_year_amount": 0,
+    }
+
+
+def test_stats_add_up_what_was_bought(client: TestClient) -> None:
+    """단계 3의 완료 기준: 보유로 바꾼 상품의 구매금액이 통계에 합산된다."""
+    this_year = date.today().year
+    last_year = this_year - 1
+    purchases = {
+        1001: (189_000, f"{this_year}-01-01"),
+        1002: (100_000, f"{last_year}-03-10"),
+        1003: (48_000, f"{last_year}-03-20"),
+        1004: (259_000, f"{last_year}-11-05"),
+        1005: (50_000, None),  # 구매일을 적지 않음
+        1006: (None, f"{last_year}-06-01"),  # 구매금액을 적지 않음
+        1007: (None, None),
+    }
+    for product_no, (price, bought_on) in purchases.items():
+        item = register(client, product_no).json()
+        changes: dict = {"status": "owned"}
+        if price is not None:
+            changes["purchase_price"] = price
+        if bought_on is not None:
+            changes["purchase_date"] = bought_on
+        assert patch(client, item["id"], **changes).status_code == 200
+    # 살 것으로 남겨 둔 상품. 구매 기록을 적어 두어도 산 것에 들지 않는다.
+    wanted = register(client, 1008).json()
+    patch(client, wanted["id"], purchase_price=999_000, purchase_date=f"{this_year}-01-01")
+
+    stats = client.get("/api/stats").json()
+
+    assert stats["owned"] == {
+        "count": 7,
+        "amount": 189_000 + 100_000 + 48_000 + 259_000 + 50_000,
+        "this_year_amount": 189_000,
+    }
+    # 금액과 날짜를 모두 적은 것만 해와 달로 나눈다. 최근 해가 앞에 온다.
+    assert stats["spending"] == [
+        {
+            "year": this_year,
+            "amount": 189_000,
+            "count": 1,
+            "months": [189_000] + [0] * 11,
+        },
+        {
+            "year": last_year,
+            "amount": 407_000,
+            "count": 3,
+            "months": [0, 0, 148_000, 0, 0, 0, 0, 0, 0, 0, 259_000, 0],
+        },
+    ]
+    assert stats["wanted"]["wishlist"]["count"] == 1
 
 
 # --- 가격 변동과 상세 조회 ---

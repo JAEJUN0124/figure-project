@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, tzinfo
 from typing import Protocol
 
 from sqlalchemy import func, select
@@ -15,6 +15,8 @@ from figurevault.config import (
     FAILURES_BEFORE_FAILED,
     MAX_TRACKED_ITEMS,
     NAME_MAX_LENGTH,
+    PURCHASE_DATE_MIN,
+    PURCHASE_PRICE_MAX,
     STALE_AFTER_HOURS,
 )
 from figurevault.db import utcnow
@@ -29,6 +31,13 @@ from figurevault.models.price_snapshot import PriceSnapshot
 from figurevault.services.page_parser import ProductInfo
 from figurevault.services.search_parser import SearchHit, SearchPage
 from figurevault.services.shop_url import extract_product_no, normalize_keyword
+
+
+class _Unset:
+    """값을 넘기지 않았다는 표시. 구매 기록은 None이 '지운다'는 뜻이라 따로 구분한다."""
+
+
+UNSET = _Unset()
 
 
 class ProductFetcher(Protocol):
@@ -92,6 +101,16 @@ class StatusTotal:
 
 
 @dataclass(frozen=True)
+class YearSpending:
+    """한 해의 구매금액. `months`는 1월부터 12월까지의 구매금액이다."""
+
+    year: int
+    amount: int
+    count: int
+    months: tuple[int, ...]
+
+
+@dataclass(frozen=True)
 class Overview:
     """등록한 상품 전체를 합친 값 (기획서 F-05)."""
 
@@ -100,6 +119,11 @@ class Overview:
     wanted_change: int
     # 살 것 가운데 가격이 등록 때와 다르거나 품절인 상품.
     changed: list[ItemState]
+    # 산 것(보유)의 구매금액 합과, 그 가운데 구매일이 올해인 것의 합.
+    owned_amount: int
+    owned_this_year_amount: int
+    # 구매가 있는 해의 지출. 최근 해가 앞에 온다.
+    spending: list[YearSpending]
     tracked_count: int
     # 추적 중인 상품 가운데 갱신이 늦은 것과 수집이 연속 실패한 것의 수.
     stale_count: int
@@ -115,10 +139,13 @@ class Catalog:
         fetcher: ProductFetcher,
         *,
         now: Callable[[], datetime] = utcnow,
+        local_tz: tzinfo | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._fetcher = fetcher
         self._now = now
+        # 오늘 날짜를 정하는 시간대. None이면 PC의 시간대다.
+        self._local_tz = local_tz
         # 샵에서 가져오는 중인 상품 번호. 같은 상품을 연달아 등록하거나 한도 직전에
         # 여러 개를 한꺼번에 등록해도 샵에 헛요청이 나가지 않게 한다.
         self._registering: set[int] = set()
@@ -144,6 +171,7 @@ class Catalog:
         """상태별 상품 수와 가격 합. 저장된 값만 더하고 샵에는 묻지 않는다.
 
         품절인 상품도 마지막으로 수집한 가격으로 더한다. 가격을 모르는 상품은 수에만 넣는다.
+        산 것은 보유 상품의 구매금액을 더하고, 구매금액을 적지 않은 상품은 수에만 넣는다.
         """
         states = self.list_items()
         by_status = {
@@ -154,6 +182,9 @@ class Catalog:
             for status in ItemStatus
         }
         wanted = [state for state in states if state.item.status != ItemStatus.OWNED]
+        owned = [state.item for state in states if state.item.status == ItemStatus.OWNED]
+        spending = _spending_by_year(owned)
+        this_year = self._today().year
         fetched = [
             state.item.last_fetch_success_at
             for state in states
@@ -163,6 +194,9 @@ class Catalog:
             by_status=by_status,
             wanted_change=sum(state.change or 0 for state in wanted),
             changed=[state for state in wanted if state.change or state.sold_out],
+            owned_amount=sum(item.purchase_price or 0 for item in owned),
+            owned_this_year_amount=sum(year.amount for year in spending if year.year == this_year),
+            spending=spending,
             tracked_count=sum(1 for state in states if state.item.tracking),
             stale_count=sum(1 for state in states if state.data_status == DataStatus.STALE),
             failed_count=sum(1 for state in states if state.data_status == DataStatus.FAILED),
@@ -243,8 +277,14 @@ class Catalog:
         name: str | None = None,
         status: ItemStatus | None = None,
         tracking: bool | None = None,
+        purchase_price: int | None | _Unset = UNSET,
+        purchase_date: date | None | _Unset = UNSET,
     ) -> ItemState:
-        """넘긴 값만 바꾼다. None은 바꾸지 않는다는 뜻이다."""
+        """넘긴 값만 바꾼다. 이름·상태·추적의 None은 바꾸지 않는다는 뜻이다.
+
+        구매금액과 구매일은 None을 넘기면 지운다. 상태와 상관없이 저장하고, 상태를 바꿔도
+        지우지 않는다.
+        """
         with self._session_factory() as session:
             item = session.get(Item, item_id)
             if item is None:
@@ -269,8 +309,24 @@ class Catalog:
                     raise TrackingLimitReached()
                 item.tracking = tracking
 
+            if not isinstance(purchase_price, _Unset):
+                if purchase_price is not None and not 0 <= purchase_price <= PURCHASE_PRICE_MAX:
+                    raise InvalidValue("구매금액 범위")
+                item.purchase_price = purchase_price
+
+            if not isinstance(purchase_date, _Unset):
+                if purchase_date is not None and not (
+                    PURCHASE_DATE_MIN <= purchase_date <= self._today()
+                ):
+                    raise InvalidValue("구매일 범위")
+                item.purchase_date = purchase_date
+
             session.commit()
             return self._state_of(session, item.id)
+
+    def _today(self) -> date:
+        """PC의 현지 날짜."""
+        return self._now().astimezone(self._local_tz).date()
 
     def _states(self, session: Session, *conditions) -> list[ItemState]:
         """상품마다 마지막 가격, 첫 가격, 최저가를 붙인다. 최근에 등록한 상품이 앞에 온다."""
@@ -327,6 +383,28 @@ def _data_status(item: Item, *, now: datetime, halted: bool) -> DataStatus:
     if last_success is None or now - last_success > timedelta(hours=STALE_AFTER_HOURS):
         return DataStatus.STALE
     return DataStatus.OK
+
+
+def _spending_by_year(owned: list[Item]) -> list[YearSpending]:
+    """보유 상품 가운데 구매금액과 구매일을 모두 적은 것을 해와 달로 나눠 더한다."""
+    months_by_year: dict[int, list[int]] = {}
+    count_by_year: dict[int, int] = {}
+    for item in owned:
+        if item.purchase_price is None or item.purchase_date is None:
+            continue
+        year = item.purchase_date.year
+        months = months_by_year.setdefault(year, [0] * 12)
+        months[item.purchase_date.month - 1] += item.purchase_price
+        count_by_year[year] = count_by_year.get(year, 0) + 1
+    return [
+        YearSpending(
+            year=year,
+            amount=sum(months_by_year[year]),
+            count=count_by_year[year],
+            months=tuple(months_by_year[year]),
+        )
+        for year in sorted(months_by_year, reverse=True)
+    ]
 
 
 def _tracked_count(session: Session) -> int:

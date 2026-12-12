@@ -26,9 +26,19 @@ class WantedView(BaseModel):
 
 
 class OwnedView(BaseModel):
-    """산 것: 보유. 구매금액은 구매 기록이 생기는 단계 3에서 더한다."""
+    """산 것: 보유. 구매금액을 적지 않은 상품은 개수에만 들어간다."""
 
     count: int
+    amount: int
+    this_year_amount: int
+
+
+class YearSpendingView(BaseModel):
+    year: int
+    amount: int
+    count: int
+    # 1월부터 12월까지의 구매금액 12개.
+    months: list[int]
 
 
 class CollectionView(BaseModel):
@@ -48,6 +58,8 @@ class StatsView(BaseModel):
     owned: OwnedView
     # 살 것 가운데 가격이 등록 때와 다르거나 품절인 상품.
     changed_items: list[ItemView]
+    # 연도별 지출. 구매가 있는 해만 있고 최근 해가 앞에 온다.
+    spending: list[YearSpendingView]
     collection: CollectionView
 
 
@@ -67,8 +79,18 @@ def render_stats(
             wishlist=_total(wishlist),
             reserved=_total(reserved),
         ),
-        owned=OwnedView(count=overview.by_status[ItemStatus.OWNED].count),
+        owned=OwnedView(
+            count=overview.by_status[ItemStatus.OWNED].count,
+            amount=overview.owned_amount,
+            this_year_amount=overview.owned_this_year_amount,
+        ),
         changed_items=[render_item(state) for state in overview.changed],
+        spending=[
+            YearSpendingView(
+                year=year.year, amount=year.amount, count=year.count, months=list(year.months)
+            )
+            for year in overview.spending
+        ],
         collection=CollectionView(
             tracked_count=overview.tracked_count,
             tracked_limit=MAX_TRACKED_ITEMS,

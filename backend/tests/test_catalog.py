@@ -1,11 +1,16 @@
-"""동시에 들어온 등록이 샵에 헛요청을 보내지 않는지 확인한다."""
+"""상품 규칙 가운데 API 테스트로 보기 어려운 것을 확인한다.
+
+동시에 들어온 등록이 샵에 헛요청을 보내지 않는지, 오늘을 PC의 현지 날짜로 보는지.
+"""
 
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta, timezone
 
-from figurevault.errors import DuplicateItem, FetchFailed, TrackingLimitReached
+import pytest
+
+from figurevault.errors import DuplicateItem, FetchFailed, InvalidValue, TrackingLimitReached
 from figurevault.models import Item, ItemStatus
 from figurevault.models.catalog import Catalog
 from figurevault.services.page_parser import ProductInfo
@@ -141,3 +146,58 @@ def test_cannot_turn_tracking_on_into_a_place_held_by_a_registration(session_fac
     assert registered.item.product_no == 1001
     assert isinstance(outcome, TrackingLimitReached)
     assert catalog.tracked_count() == 50
+
+
+# --- 오늘은 PC의 현지 날짜다 ---
+
+KST = timezone(timedelta(hours=9))
+
+
+def owned_item(session_factory, product_no: int = 700_000) -> int:
+    with session_factory() as session:
+        item = Item(
+            product_no=product_no,
+            name="산 상품",
+            status=ItemStatus.OWNED,
+            tracking=False,
+            consecutive_failures=0,
+            created_at=datetime(2026, 11, 1, tzinfo=UTC),
+        )
+        session.add(item)
+        session.commit()
+        return item.id
+
+
+def test_purchase_date_is_checked_against_the_local_date(session_factory) -> None:
+    # UTC로는 11월 30일 16:00, 한국 시각으로는 12월 1일 01:00.
+    now = datetime(2026, 11, 30, 16, 0, tzinfo=UTC)
+    catalog = Catalog(session_factory, SlowFetcher(), now=lambda: now, local_tz=KST)
+    item_id = owned_item(session_factory)
+
+    state = catalog.update(item_id, purchase_price=1000, purchase_date=date(2026, 12, 1))
+    assert state.item.purchase_date == date(2026, 12, 1)
+
+    with pytest.raises(InvalidValue):
+        catalog.update(item_id, purchase_date=date(2026, 12, 2))
+    assert catalog.get(item_id).state.item.purchase_date == date(2026, 12, 1)
+
+
+def test_this_year_is_the_local_year(session_factory) -> None:
+    # UTC로는 2026년 12월 31일 16:00, 한국 시각으로는 2027년 1월 1일 01:00.
+    now = datetime(2026, 12, 31, 16, 0, tzinfo=UTC)
+    catalog = Catalog(session_factory, SlowFetcher(), now=lambda: now, local_tz=KST)
+    catalog.update(
+        owned_item(session_factory, 700_001), purchase_price=5000, purchase_date=date(2026, 12, 31)
+    )
+    catalog.update(
+        owned_item(session_factory, 700_002), purchase_price=3000, purchase_date=date(2027, 1, 1)
+    )
+
+    overview = catalog.overview()
+
+    assert overview.owned_amount == 8000
+    assert overview.owned_this_year_amount == 3000
+    assert [(year.year, year.amount, year.count) for year in overview.spending] == [
+        (2027, 3000, 1),
+        (2026, 5000, 1),
+    ]

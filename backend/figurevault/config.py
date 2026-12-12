@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import sys
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
 from sqlalchemy import URL
@@ -47,6 +48,10 @@ PRICE_MIN = 1
 PRICE_MAX = 10_000_000
 NAME_MAX_LENGTH = 200
 IMAGE_URL_MAX_LENGTH = 500
+
+# 구매 기록 (기획서 F-02). 구매금액에는 배송비 같은 것이 들어갈 수 있어 판매가보다 넓게 받는다.
+PURCHASE_PRICE_MAX = 100_000_000
+PURCHASE_DATE_MIN = date(2000, 1, 1)
 
 # 이름 검색 (기획서 F-01)
 SEARCH_KEYWORD_MAX_LENGTH = 50
