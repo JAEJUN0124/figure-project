@@ -27,6 +27,7 @@ PORT = 47800
 BASE_URL = f"http://{HOST}:{PORT}"
 APP_NAME = "FigureVault"
 DATA_DIR_ENV = "FIGUREVAULT_DATA_DIR"
+FONT_LICENSE_PATH = "/licenses/NotoSansKR-OFL.txt"
 # 파일 하나로 묶은 실행 파일은 처음 뜰 때 임시 폴더에 풀리느라 시간이 걸린다.
 STARTUP_TIMEOUT_SECONDS = 90
 
@@ -110,8 +111,29 @@ def run_checks(data_dir: Path, expected_version: str | None) -> None:
             f"{path} 가 {kind} 형식으로 나옴",
         )
 
+    # 화면에 쓰는 글꼴(Noto Sans KR)의 라이선스 문서가 실행 파일에 함께 들어 있어야 한다.
+    status, _, body = get(FONT_LICENSE_PATH)
+    expect(
+        status == 200 and b"SIL Open Font License" in body,
+        f"글꼴 라이선스 문서({FONT_LICENSE_PATH})가 들어 있음",
+    )
+
     status, _, body = get("/stats")
     expect(status == 200 and b'id="root"' in body, "통계 화면 주소(/stats)가 열림")
+    status, _, body = get("/items/1")
+    expect(status == 200 and b'id="root"' in body, "상세 화면 주소(/items/<id>)가 열림")
+
+    # 통계는 두 번째 마이그레이션이 만든 열과 표를 읽는다.
+    status, _, body = get("/api/stats")
+    expect(status == 200 and "spending" in json.loads(body), "통계 API가 응답함")
+
+    # 실행 파일은 하루 1회 수집을 켠 채로 뜬다. 등록한 상품이 없으므로 샵에 요청이 나가면 안 된다.
+    status, _, body = get("/api/collector")
+    collector = json.loads(body)
+    expect(
+        status == 200 and collector.get("requests_today") == 0 and collector.get("halted") is False,
+        "수집 현황 API가 응답하고 샵에 보낸 요청이 없음",
+    )
 
 
 def stop(process: subprocess.Popen) -> None:

@@ -99,6 +99,8 @@ jobs:
         run: |
           mkdir release
           cp dist/FigureVault.exe "release/FigureVault-$VERSION-windows-x64.exe"
+          # 실행 파일에 넣은 글꼴의 라이선스 문서를 함께 올린다.
+          cp frontend/public/licenses/NotoSansKR-OFL.txt release/
           cd release
           sha256sum *.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
