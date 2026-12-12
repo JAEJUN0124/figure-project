@@ -79,6 +79,8 @@ class Shop:
         self.max_in_flight = 0
         # 응답하는 데 걸리는 시간(초).
         self.duration = 0.0
+        # 걸어 두면 풀릴 때까지 응답하지 않는다. 요청 도중에 꺼지는 장면을 만들 때 쓴다.
+        self.gate: asyncio.Event | None = None
 
     async def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -86,6 +88,8 @@ class Shop:
         self.in_flight += 1
         self.max_in_flight = max(self.max_in_flight, self.in_flight)
         await asyncio.sleep(0)
+        if self.gate is not None:
+            await self.gate.wait()
         self.clock.advance(seconds=self.duration)
         self.in_flight -= 1
         if self.responses:

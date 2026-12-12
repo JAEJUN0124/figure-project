@@ -26,6 +26,7 @@ from figurevault.errors import (
     ItemNotFound,
     TrackingLimitReached,
 )
+from figurevault.localtime import local_date
 from figurevault.models.item import DataStatus, Item, ItemStatus
 from figurevault.models.price_snapshot import PriceSnapshot
 from figurevault.services.page_parser import ProductInfo
@@ -326,7 +327,7 @@ class Catalog:
 
     def _today(self) -> date:
         """PC의 현지 날짜."""
-        return self._now().astimezone(self._local_tz).date()
+        return local_date(self._now(), self._local_tz)
 
     def _states(self, session: Session, *conditions) -> list[ItemState]:
         """상품마다 마지막 가격, 첫 가격, 최저가를 붙인다. 최근에 등록한 상품이 앞에 온다."""

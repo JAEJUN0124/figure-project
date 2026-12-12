@@ -39,7 +39,9 @@ from figurevault.errors import (
     FetchFailed,
     ProductNotFound,
     ShopRefused,
+    ShopUnreachable,
 )
+from figurevault.localtime import local_date, local_day_end, local_day_start
 from figurevault.models.app_state import AppState
 from figurevault.models.fetch_log import FetchLog
 from figurevault.services.page_parser import ProductInfo, parse_product_page
@@ -87,26 +89,33 @@ class Fetcher:
         # 단조 시계로 잰다. 프로그램을 다시 켠 직후에만 기록의 마지막 요청 시각을 쓴다.
         self._last_request_end = self._last_end_from_log()
 
-    async def fetch_product(self, product_no: int, *, by_user: bool = False) -> ProductInfo:
+    async def fetch_product(
+        self,
+        product_no: int,
+        *,
+        by_user: bool = False,
+        before_send: Callable[[], None] | None = None,
+    ) -> ProductInfo:
         """상품 페이지를 한 번 요청해 상품 정보를 읽는다.
 
         `by_user`는 사용자가 직접 누른 등록일 때만 켠다. 자동 수집은 끈 채로 부른다.
+        `before_send`는 간격을 다 기다리고 요청을 보내기 바로 전에 부른다. 여기서 오류를 내면
+        요청을 보내지 않고 그 오류를 그대로 올린다. 수집이 "오늘 이 상품을 시도했다"를
+        요청과 같은 순간에 남기는 데 쓴다.
         """
         url = build_product_url(product_no)
         interval = USER_REQUEST_INTERVAL_SECONDS if by_user else MIN_REQUEST_INTERVAL_SECONDS
-        async with self._lock:
-            html = await self._get(url, interval)
+        html = await self._get(url, interval, before_send)
         return parse_product_page(html, product_no)
 
     async def search_products(self, keyword: str) -> SearchPage:
         """검색 결과 첫 페이지를 한 번 요청한다. 사용자가 직접 누를 때만 부른다."""
         url = build_search_url(keyword)
-        async with self._lock:
-            try:
-                html = await self._get(url, USER_REQUEST_INTERVAL_SECONDS)
-            except ProductNotFound:
-                # 검색 페이지가 없다는 응답은 상품이 없다는 뜻이 아니다.
-                raise FetchFailed("검색 페이지 없음") from None
+        try:
+            html = await self._get(url, USER_REQUEST_INTERVAL_SECONDS)
+        except ProductNotFound:
+            # 검색 페이지가 없다는 응답은 상품이 없다는 뜻이 아니다.
+            raise FetchFailed("검색 페이지 없음") from None
         return parse_search_page(html)
 
     def requests_today(self) -> int:
@@ -123,8 +132,14 @@ class Fetcher:
             return self._halted(session)
 
     def resume(self) -> None:
-        """사용자가 중지를 푼다. 오늘 받은 거절은 그대로라서 다시 시도하는 것은 다음 날부터다."""
+        """사용자가 중지를 푼다. 오늘 받은 거절은 그대로라서 다시 시도하는 것은 다음 날부터다.
+
+        중지 상태가 아니면 아무것도 바꾸지 않는다. 그때 시각을 남기면 지금까지 센 연속 거절이
+        처음으로 돌아가 버린다.
+        """
         with self._session_factory() as session:
+            if not self._halted(session):
+                return
             entry = session.get(AppState, RESUMED_AT_KEY)
             value = self._now().astimezone(UTC).isoformat()
             if entry is None:
@@ -133,33 +148,16 @@ class Fetcher:
                 entry.value = value
             session.commit()
 
-    # --- 대기열 안에서만 부르는 것 ---
+    # --- 요청 보내기 ---
 
-    async def _get(self, url: str, interval: float) -> str:
+    async def _get(
+        self, url: str, interval: float, before_send: Callable[[], None] | None = None
+    ) -> str:
         for attempt in range(1, MAX_ATTEMPTS + 1):
-            self._ensure_allowed()
-            await self._wait_for_interval(interval)
-
-            # 요청 도중에 끝나도 상한 계산에 들어가도록 보내기 전에 기록한다.
-            log_id = self._log_request(self._now())
-            received: list[int] = []
-
-            def on_status(status: int, log_id: int = log_id, received: list[int] = received):
-                # 본문을 읽거나 연결을 닫다가 실패해도 거절 응답이 남도록 받는 즉시 기록한다.
-                received.append(status)
-                self._log_status(log_id, status)
-
-            failure: Exception | None = None
-            body = ""
-            try:
-                body = await self._request(url, on_status)
-            except (httpx.HTTPError, TimeoutError, _ResponseTooLarge, _UnexpectedEncoding) as exc:
-                failure = exc
-            finally:
-                # 간격은 앞 요청이 끝난 때부터 잰다. 취소되어도 다음 요청은 간격을 지킨다.
-                self._last_request_end = self._monotonic()
-
-            status = received[0] if received else None
+            # 다시 시도할 때는 `before_send`를 부르지 않는다. 같은 요청의 연장이다.
+            status, body, failure = await self._send(
+                url, interval, before_send if attempt == 1 else None
+            )
             if status in REFUSAL_STATUS_CODES:
                 raise ShopRefused(f"거절 응답 {status}")
             if status == 404:
@@ -176,8 +174,51 @@ class Fetcher:
             is_network_error = isinstance(failure, httpx.TransportError | TimeoutError)
             if is_network_error and attempt < MAX_ATTEMPTS:
                 continue
+            if isinstance(failure, httpx.ConnectError | httpx.ConnectTimeout):
+                # 연결조차 하지 못했다. 요청이 샵에 닿지 않았으므로 부르는 쪽이 구분할 수 있게 한다.
+                raise ShopUnreachable(f"연결 실패: {type(failure).__name__}") from None
             raise FetchFailed(f"요청 실패: {type(failure).__name__}") from None
         raise FetchFailed("재시도 소진")  # pragma: no cover
+
+    async def _send(
+        self, url: str, interval: float, before_send: Callable[[], None] | None
+    ) -> tuple[int | None, str, Exception | None]:
+        """차례가 오면 요청을 한 번 보낸다. (응답 코드, 본문, 실패)를 돌려준다.
+
+        요청은 한 번에 한 건만 나간다. 간격이 남았으면 차례를 내려놓고 기다린 뒤 다시 잰다.
+        자동 수집이 10초를 기다리는 사이에 사용자가 누른 요청(1초)이 먼저 나갈 수 있고,
+        그러면 자동 수집은 그 요청이 끝난 때부터 간격을 다시 기다린다.
+        """
+        while True:
+            async with self._lock:
+                self._ensure_allowed()
+                wait = self._interval_left(interval)
+                if wait <= 0:
+                    if before_send is not None:
+                        before_send()
+                    return await self._send_now(url)
+            await self._sleep(wait)
+
+    async def _send_now(self, url: str) -> tuple[int | None, str, Exception | None]:
+        # 요청 도중에 끝나도 상한 계산에 들어가도록 보내기 전에 기록한다.
+        log_id = self._log_request(self._now())
+        received: list[int] = []
+
+        def on_status(status: int) -> None:
+            # 본문을 읽거나 연결을 닫다가 실패해도 거절 응답이 남도록 받는 즉시 기록한다.
+            received.append(status)
+            self._log_status(log_id, status)
+
+        failure: Exception | None = None
+        body = ""
+        try:
+            body = await self._request(url, on_status)
+        except (httpx.HTTPError, TimeoutError, _ResponseTooLarge, _UnexpectedEncoding) as exc:
+            failure = exc
+        finally:
+            # 간격은 앞 요청이 끝난 때부터 잰다. 취소되어도 다음 요청은 간격을 지킨다.
+            self._last_request_end = self._monotonic()
+        return (received[0] if received else None), body, failure
 
     def _ensure_allowed(self) -> None:
         with self._session_factory() as session:
@@ -188,12 +229,11 @@ class Fetcher:
             if self._count_today(session) >= DAILY_REQUEST_LIMIT:
                 raise DailyLimitReached()
 
-    async def _wait_for_interval(self, interval: float) -> None:
+    def _interval_left(self, interval: float) -> float:
+        """바로 앞 요청이 끝난 때부터 간격을 채우려면 더 기다려야 하는 시간(초)."""
         if self._last_request_end is None:
-            return
-        wait = self._last_request_end + interval - self._monotonic()
-        if wait > 0:
-            await self._sleep(min(wait, interval))
+            return 0.0
+        return min(self._last_request_end + interval - self._monotonic(), interval)
 
     async def _request(self, url: str, on_status: Callable[[int], None]) -> str:
         async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS):
@@ -232,34 +272,42 @@ class Fetcher:
 
     # --- 요청 기록 ---
 
-    def _day_start(self) -> datetime:
-        """PC의 현지 날짜 기준으로 오늘이 시작한 시각."""
-        local_now = self._now().astimezone(self._local_tz)
-        start = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
-        return start.astimezone(UTC)
+    def _today(self):
+        """오늘(PC의 현지 날짜)에 보낸 요청을 고르는 조건.
+
+        끝도 함께 묶는다. PC 시계가 앞서 있을 때 남은 기록이 시계를 바로잡은 뒤에도
+        그 날짜가 될 때까지 '오늘'로 세어지지 않게 한다.
+        """
+        now = self._now()
+        return (
+            FetchLog.requested_at >= local_day_start(now, self._local_tz),
+            FetchLog.requested_at < local_day_end(now, self._local_tz),
+        )
 
     def _count_today(self, session: Session) -> int:
-        query = select(func.count(FetchLog.id)).where(FetchLog.requested_at >= self._day_start())
+        query = select(func.count(FetchLog.id)).where(*self._today())
         return session.scalar(query) or 0
 
     def _refused_today(self, session: Session) -> bool:
         query = (
             select(FetchLog.id)
-            .where(FetchLog.requested_at >= self._day_start())
+            .where(*self._today())
             .where(FetchLog.status_code.in_(REFUSAL_STATUS_CODES))
             .limit(1)
         )
         return session.scalar(query) is not None
 
     def _halted(self, session: Session) -> bool:
-        """샵에 요청을 보낸 가장 최근의 날들이 연달아 거절로 끝났는지.
+        """샵이 응답한 가장 최근의 날들이 연달아 거절을 받았는지.
 
-        따로 세는 값을 두지 않고 요청 기록에서 계산한다. 요청을 보내지 않은 날(PC가 꺼져
-        있던 날)은 건너뛴다. 사용자가 중지를 풀었으면 그 뒤의 기록만 본다.
+        따로 세는 값을 두지 않고 요청 기록에서 계산한다. 샵의 응답을 한 번도 받지 못한 날
+        (PC가 꺼져 있던 날, 네트워크가 끊겨 있던 날)은 건너뛴다. 사용자가 중지를 풀었으면
+        그 뒤의 기록만 본다.
         """
         # 하루에 상한까지만 보내므로 이만큼이면 최근의 날들을 다 담는다.
         query = (
             select(FetchLog.requested_at, FetchLog.status_code)
+            .where(FetchLog.status_code.is_not(None))
             .order_by(FetchLog.id.desc())
             .limit(REFUSAL_DAYS_BEFORE_HALT * DAILY_REQUEST_LIMIT)
         )
@@ -269,7 +317,7 @@ class Fetcher:
 
         refused_by_day: dict[date, bool] = {}
         for requested_at, status_code in session.execute(query):
-            day = requested_at.astimezone(self._local_tz).date()
+            day = local_date(requested_at, self._local_tz)
             if day not in refused_by_day:
                 if len(refused_by_day) == REFUSAL_DAYS_BEFORE_HALT:
                     break

@@ -1,4 +1,4 @@
-"""통계의 응답 모양 (docs/api.md 3.1)."""
+"""통계의 응답 모양 (docs/api.md 3.3)."""
 
 from __future__ import annotations
 

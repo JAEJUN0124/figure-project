@@ -13,7 +13,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from figurevault.errors import CollectionHalted
+from figurevault.errors import CollectionHalted, ShopRefused
 from figurevault.models import DataStatus, FetchLog, Item, ItemStatus, PriceSnapshot
 from figurevault.models.catalog import Catalog
 from figurevault.models.collection import CollectionRun, PriceCollection
@@ -86,7 +86,9 @@ class Tool:
     def __init__(self, session_factory, clock: FakeClock, shop: Shop, tz=UTC) -> None:
         self.fetcher = make_fetcher(session_factory, clock, shop, tz=tz)
         self.catalog = Catalog(session_factory, self.fetcher, now=clock.now)
-        self.collection = PriceCollection(session_factory, self.fetcher, now=clock.now, local_tz=tz)
+        self.collection = PriceCollection(
+            session_factory, self.fetcher, now=clock.now, monotonic=clock.monotonic, local_tz=tz
+        )
 
     def collect(self) -> CollectionRun:
         return asyncio.run(self.collection.collect_due())
@@ -338,6 +340,105 @@ def test_item_becomes_stale_after_thirty_six_hours(session_factory, clock, shop,
     assert tool.status_of(item_id) == DataStatus.STALE
 
 
+# --- 요청 도중에 꺼지거나 날짜가 바뀔 때 ---
+
+
+def test_a_request_cut_off_midway_is_not_sent_again_that_day(session_factory, clock, shop) -> None:
+    item_id = add_item(session_factory, 1001, attempted_at=day(-1))
+    tool = Tool(session_factory, clock, shop)
+    at(clock, day(0, 9))
+
+    async def turn_off_while_waiting_for_the_shop() -> None:
+        shop.gate = asyncio.Event()
+        collecting = asyncio.create_task(tool.collection.collect_due())
+        while not shop.requests:
+            await asyncio.sleep(0)
+        collecting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await collecting
+
+    asyncio.run(turn_off_while_waiting_for_the_shop())
+    shop.gate = None
+
+    # 10분 뒤에 다시 켰다. 오늘 이미 요청을 보낸 상품이므로 다시 보내지 않는다.
+    at(clock, day(0, 9, 10))
+    restarted = Tool(session_factory, clock, shop)
+    assert restarted.collect() == CollectionRun()
+    assert requested(shop) == [1001]
+    assert stored(session_factory, item_id).consecutive_failures == 0
+
+    at(clock, day(1))
+    assert restarted.collect() == CollectionRun(collected=1)
+
+
+def test_a_run_that_crosses_midnight_stops_until_four(session_factory, clock, shop, tool) -> None:
+    for product_no in (1001, 1002, 1003):
+        add_item(session_factory, product_no, attempted_at=day(-1))
+
+    # 23:59:55에 켰다. 첫 요청 뒤 10초를 기다리면 날짜가 바뀌어 수집 시각 전이 된다.
+    at(clock, day(0, 23, 59) + timedelta(seconds=55))
+    assert tool.collect() == CollectionRun(collected=1)
+    assert requested(shop) == [1001]
+    assert shop.request_times == [day(0, 23, 59) + timedelta(seconds=55)]
+
+    # 새 날의 수집은 4시에 세 상품 모두 한다.
+    at(clock, day(1))
+    assert tool.collect() == CollectionRun(collected=3)
+
+
+def test_an_attempt_time_from_a_clock_that_ran_ahead_does_not_block(
+    session_factory, clock, shop, tool
+) -> None:
+    """PC 시계가 한 달 앞서 있을 때 수집했다가 시계를 바로잡은 경우."""
+    add_item(session_factory, 1001, attempted_at=day(30))
+
+    at(clock, day(0))
+
+    assert tool.collect() == CollectionRun(collected=1)
+    assert tool.collect() == CollectionRun()
+
+
+# --- 네트워크가 끊겼을 때 ---
+
+
+def test_an_unreachable_shop_pauses_the_run_without_counting_failures(
+    session_factory, clock, shop, tool
+) -> None:
+    ids = [add_item(session_factory, no, attempted_at=day(-1)) for no in (1001, 1002, 1003)]
+    at(clock, day(0))
+    # 연결하지 못하면 한 번 더 시도한다. 두 번 다 실패했다.
+    shop.responses += [httpx.ConnectError("연결 실패"), httpx.ConnectTimeout("시간 초과")]
+
+    assert tool.collect() == CollectionRun(stopped=True)
+
+    # 샵에 닿지 않았으므로 상품의 실패도 오늘의 시도도 아니다. 남은 상품에도 보내지 않는다.
+    assert requested(shop) == [1001, 1001]
+    for item_id in ids:
+        item = stored(session_factory, item_id)
+        assert (item.consecutive_failures, item.last_fetch_attempt_at) == (0, day(-1))
+    # 한 시간 동안은 다시 시도하지 않는다. 끊긴 채로 하루 상한을 다 쓰지 않는다.
+    at(clock, day(0, 4, 59))
+    assert tool.collect() == CollectionRun(stopped=True)
+    assert len(shop.requests) == 2
+
+    # 한 시간 뒤, 네트워크가 돌아와 있으면 세 상품 모두 수집한다.
+    at(clock, day(0, 5, 1))
+    assert tool.collect() == CollectionRun(collected=3)
+    assert tool.fetcher.requests_today() == 5
+
+
+def test_a_connection_dropped_midway_counts_as_a_failure(session_factory, clock, shop, tool):
+    """연결은 됐는데 응답을 받다가 끊긴 요청은 샵에 닿은 것이다. 그 상품의 실패로 센다."""
+    failing = add_item(session_factory, 1001, attempted_at=day(-2))
+    add_item(session_factory, 1002, attempted_at=day(-1))
+    at(clock, day(0))
+    shop.responses += [httpx.ReadError("끊김"), httpx.ReadError("끊김")]
+
+    assert tool.collect() == CollectionRun(collected=1, failed=1)
+    assert stored(session_factory, failing).consecutive_failures == 1
+    assert tool.collect() == CollectionRun()
+
+
 # --- 샵이 거절했을 때 ---
 
 
@@ -412,13 +513,18 @@ def test_resuming_on_a_refused_day_waits_until_tomorrow(session_factory, clock, 
 
     assert tool.fetcher.halted() is False
     assert tool.fetcher.paused_today() is True
-    assert tool.collect() == CollectionRun(stopped=True)
+    tool.collect()
+    with pytest.raises(ShopRefused):
+        asyncio.run(tool.catalog.register(URL.format(2002)))
     assert len(shop.requests) == 3
-    # 풀고 난 뒤의 거절은 처음부터 다시 센다.
+    # 다음 날에는 다시 요청한다. 풀고 난 뒤의 거절은 처음부터 다시 센다.
     at(clock, day(3))
     refuse(shop)
     tool.collect()
+    assert len(shop.requests) == 4
     assert tool.fetcher.halted() is False
+    # 프로그램을 다시 켜도 풀린 상태가 이어진다.
+    assert Tool(session_factory, clock, shop).fetcher.halted() is False
 
 
 def test_days_without_requests_do_not_break_the_streak(session_factory, clock, shop, tool) -> None:
@@ -431,6 +537,42 @@ def test_days_without_requests_do_not_break_the_streak(session_factory, clock, s
         refuse(shop)
         tool.collect()
 
+    assert tool.fetcher.halted() is True
+
+
+def test_days_without_any_response_do_not_break_the_streak(
+    session_factory, clock, shop, tool
+) -> None:
+    add_item(session_factory, 1001, attempted_at=day(-1))
+    for n in range(2):
+        at(clock, day(n))
+        refuse(shop)
+        tool.collect()
+
+    # 사흘째에는 네트워크가 끊겨 샵의 응답을 한 번도 받지 못했다. 꺼져 있던 날과 같이 건너뛴다.
+    at(clock, day(2))
+    shop.responses += [httpx.ConnectError("연결 실패")] * 2
+    tool.collect()
+    assert tool.fetcher.halted() is False
+
+    at(clock, day(3))
+    refuse(shop)
+    tool.collect()
+    assert tool.fetcher.halted() is True
+
+
+def test_resuming_when_not_halted_keeps_the_count(session_factory, clock, shop, tool) -> None:
+    add_item(session_factory, 1001, attempted_at=day(-1))
+    for n in range(2):
+        at(clock, day(n))
+        refuse(shop)
+        tool.collect()
+
+    tool.fetcher.resume()  # 중지 상태가 아닐 때 눌러도 지금까지 센 것은 그대로다.
+
+    at(clock, day(2))
+    refuse(shop)
+    tool.collect()
     assert tool.fetcher.halted() is True
 
 
@@ -459,10 +601,12 @@ def test_a_refused_registration_counts_as_a_refused_day(session_factory, clock, 
         tool.collect()
 
     at(clock, day(2, 1))  # 수집 시각 전에 등록을 눌렀다.
+    assert tool.fetcher.halted() is False
     refuse(shop)
-    with pytest.raises(Exception, match="거절"):
+    with pytest.raises(ShopRefused):
         asyncio.run(tool.catalog.register(URL.format(2002)))
 
+    assert len(shop.requests) == 3
     assert tool.fetcher.halted() is True
 
 
@@ -496,7 +640,11 @@ def test_item_untracked_while_waiting_is_skipped(session_factory, clock) -> None
         def __init__(self) -> None:
             self.calls: list[int] = []
 
-        async def fetch_product(self, product_no: int, *, by_user: bool = False) -> ProductInfo:
+        async def fetch_product(
+            self, product_no: int, *, by_user: bool = False, before_send=None
+        ) -> ProductInfo:
+            # 실제 수집기처럼 보내기 바로 전에 알린다. 여기서 오류가 나면 보내지 않는다.
+            before_send()
             self.calls.append(product_no)
             assert by_user is False
             with session_factory() as session:

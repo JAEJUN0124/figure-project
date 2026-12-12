@@ -1,4 +1,4 @@
-"""통계 API (docs/api.md 3.1)."""
+"""통계 API (docs/api.md 3.3)."""
 
 from __future__ import annotations
 

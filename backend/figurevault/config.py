@@ -34,6 +34,8 @@ REFUSAL_DAYS_BEFORE_HALT = 3
 COLLECTION_HOUR = 4
 # 수집할 상품이 있는지 확인하는 주기. PC가 잠들었다 깨어나도 1분 안에 알아챈다.
 COLLECTION_CHECK_INTERVAL_SECONDS = 60
+# 샵에 연결조차 하지 못했을 때(네트워크 끊김 등) 수집을 다시 시도하기까지 쉬는 시간.
+UNREACHABLE_RETRY_MINUTES = 60
 
 # 데이터 상태 (기획서 4장)
 STALE_AFTER_HOURS = 36

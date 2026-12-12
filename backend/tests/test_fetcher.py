@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import time
 from datetime import UTC, datetime, timedelta, timezone
 
 import httpx
@@ -20,8 +21,10 @@ from figurevault.errors import (
     ParseFailed,
     ProductNotFound,
     ShopRefused,
+    ShopUnreachable,
 )
 from figurevault.models.fetch_log import FetchLog
+from figurevault.services import fetcher as fetcher_module
 from figurevault.services.fetcher import USER_AGENT, Fetcher
 from tests.conftest import FakeClock, make_fetcher
 from tests.pages import product_page
@@ -621,3 +624,105 @@ def test_unusable_keyword_is_rejected_without_a_request(session_factory, clock, 
 
     assert shop.requests == []
     assert logged(session_factory) == []
+
+
+# --- 수집이 도는 동안 사용자가 누른 요청 ---
+
+
+def test_a_user_request_goes_ahead_of_a_waiting_automatic_one(session_factory, monkeypatch) -> None:
+    """자동 수집이 간격을 기다리는 사이에 누른 등록은 그 뒤에 줄 서지 않는다.
+
+    실제 시계로 돌린다. 간격만 짧게 바꿔 끼운다.
+    """
+    monkeypatch.setattr(fetcher_module, "MIN_REQUEST_INTERVAL_SECONDS", 0.4)
+    monkeypatch.setattr(fetcher_module, "USER_REQUEST_INTERVAL_SECONDS", 0.05)
+    sent: list[tuple[int, float]] = []
+    in_flight = 0
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal in_flight
+        in_flight += 1
+        assert in_flight == 1
+        product_no = int(request.url.params["product_no"])
+        sent.append((product_no, time.monotonic()))
+        await asyncio.sleep(0)
+        in_flight -= 1
+        return httpx.Response(200, text=product_page(product_no))
+
+    fetcher = Fetcher(session_factory, transport=httpx.MockTransport(handle))
+
+    async def run() -> None:
+        await fetcher.fetch_product(1)
+        waiting = asyncio.create_task(fetcher.fetch_product(2))  # 자동 수집: 0.4초를 기다린다
+        await asyncio.sleep(0.15)
+        await fetcher.fetch_product(3, by_user=True)  # 사용자가 누른 등록
+        await waiting
+
+    asyncio.run(run())
+
+    assert [product_no for product_no, _ in sent] == [1, 3, 2]
+    first, user, automatic = (moment for _, moment in sent)
+    assert user - first >= 0.05
+    # 자동 수집은 사용자의 요청이 끝난 때부터 간격을 다시 기다린다.
+    assert automatic - user >= 0.4
+
+
+def test_before_send_runs_once_right_before_the_request(session_factory, clock, shop) -> None:
+    fetcher = make_fetcher(session_factory, clock, shop)
+    events: list[str] = []
+
+    asyncio.run(fetcher.fetch_product(1001))
+    # 연결하지 못하면 한 번 더 시도한다. 다시 시도할 때는 부르지 않는다.
+    shop.responses.append(httpx.ConnectError("연결 실패"))
+    asyncio.run(
+        fetcher.fetch_product(1002, before_send=lambda: events.append(f"{len(shop.requests)}건"))
+    )
+
+    # 간격을 다 기다린 뒤, 보내기 바로 전에 불렸다.
+    assert events == ["1건"]
+    assert len(shop.requests) == 3
+    assert clock.sleeps[0] == 10
+
+
+def test_before_send_can_call_the_request_off(session_factory, clock, shop) -> None:
+    fetcher = make_fetcher(session_factory, clock, shop)
+
+    def refuse() -> None:
+        raise LookupError("보내지 않기로 함")
+
+    with pytest.raises(LookupError):
+        asyncio.run(fetcher.fetch_product(1001, before_send=refuse))
+
+    assert shop.requests == []
+    assert fetcher.requests_today() == 0
+    # 보내지 않은 요청은 다음 요청의 간격에 영향을 주지 않는다.
+    asyncio.run(fetcher.fetch_product(1001))
+    assert clock.sleeps == []
+
+
+def test_unreachable_shop_is_told_apart_from_other_failures(session_factory, clock, shop) -> None:
+    fetcher = make_fetcher(session_factory, clock, shop)
+    shop.responses += [httpx.ConnectError("연결 실패")] * 2
+
+    with pytest.raises(ShopUnreachable):
+        asyncio.run(fetcher.fetch_product(1001))
+
+    shop.responses += [httpx.ReadTimeout("응답 없음")] * 2
+    with pytest.raises(FetchFailed) as caught:
+        asyncio.run(fetcher.fetch_product(1001))
+    assert not isinstance(caught.value, ShopUnreachable)
+
+
+def test_records_from_a_clock_that_ran_ahead_are_not_counted_as_today(
+    session_factory, clock, shop
+) -> None:
+    """PC 시계가 한 달 앞서 있을 때 거절을 받았다가 시계를 바로잡은 경우."""
+    with session_factory() as session:
+        session.add(FetchLog(requested_at=clock.now() + timedelta(days=30), status_code=429))
+        session.commit()
+    fetcher = make_fetcher(session_factory, clock, shop)
+
+    assert fetcher.requests_today() == 0
+    assert fetcher.paused_today() is False
+    asyncio.run(fetcher.fetch_product(1001))
+    assert len(shop.requests) == 1

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import socket
 import sys
 import threading
@@ -51,6 +52,21 @@ def probe_port(settings: Settings) -> str:
     return PORT_OTHER
 
 
+def show_tool_log() -> None:
+    """도구가 남기는 기록(수집 결과, 요청을 거절한 이유)을 실행 창에 보이게 한다.
+
+    서버(uvicorn)는 자기 기록만 설정하므로 따로 연결하지 않으면 이 기록은 어디에도 나오지 않는다.
+    """
+    logger = logging.getLogger("figurevault")
+    if logger.handlers:
+        return
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", datefmt="%H:%M:%S"))
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="figurevault", description=f"{APP_NAME} {__version__}")
     parser.add_argument("--no-browser", action="store_true", help="브라우저를 열지 않는다")
@@ -73,6 +89,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
+    show_tool_log()
     app = create_app(settings, auto_collect=True)
     print(f"{APP_NAME} {__version__}: {url}")
     print(f"데이터 폴더: {settings.data_dir}")

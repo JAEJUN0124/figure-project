@@ -54,6 +54,10 @@ class FetchFailed(AppError):
     code = "fetch_failed"
 
 
+class ShopUnreachable(FetchFailed):
+    """샵에 연결하지 못함(네트워크 끊김 등). 요청이 샵에 닿지 않았다. 화면 문구는 같다."""
+
+
 class ParseFailed(AppError):
     code = "parse_failed"
 

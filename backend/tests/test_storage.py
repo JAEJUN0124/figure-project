@@ -13,7 +13,7 @@ from sqlalchemy import inspect, select, text
 
 from figurevault.config import Settings, default_data_dir
 from figurevault.db import MIGRATIONS_DIR, create_db_engine, make_session_factory, run_migrations
-from figurevault.models import FetchLog, Item
+from figurevault.models import FetchLog, Item, PriceSnapshot
 
 
 def test_migration_creates_tables(settings: Settings) -> None:
@@ -51,8 +51,7 @@ def test_upgrade_keeps_items_registered_before_daily_collection(settings: Settin
     settings.data_dir.mkdir(parents=True)
     engine = create_db_engine(settings.db_url)
     try:
-        config = Config()
-        config.set_main_option("script_location", str(MIGRATIONS_DIR).replace("%", "%%"))
+        config = _config()
         with engine.begin() as connection:
             config.attributes["connection"] = connection
             command.upgrade(config, "0001")
@@ -74,6 +73,73 @@ def test_upgrade_keeps_items_registered_before_daily_collection(settings: Settin
 
     assert item.name == "상품"
     assert item.last_fetch_attempt_at == datetime(2026, 11, 30, 4, 0, tzinfo=UTC)
+
+
+def _config() -> Config:
+    config = Config()
+    config.set_main_option("script_location", str(MIGRATIONS_DIR).replace("%", "%%"))
+    return config
+
+
+def test_upgrade_continues_after_being_cut_off(settings: Settings) -> None:
+    """올리는 도중에 꺼져 열만 생기고 버전은 그대로인 DB도 다음에 켤 때 이어서 올라간다."""
+    settings.data_dir.mkdir(parents=True)
+    engine = create_db_engine(settings.db_url)
+    try:
+        config = _config()
+        with engine.begin() as connection:
+            config.attributes["connection"] = connection
+            command.upgrade(config, "0001")
+            connection.execute(text("ALTER TABLE items ADD COLUMN last_fetch_attempt_at DATETIME"))
+
+        run_migrations(engine)
+
+        tables = set(inspect(engine).get_table_names())
+    finally:
+        engine.dispose()
+
+    assert "app_state" in tables
+
+
+def test_downgrade_keeps_the_price_history(session_factory, settings: Settings) -> None:
+    """표를 고치다가 그 상품들의 가격 기록까지 지우는 일이 없어야 한다 (기획서 4장)."""
+    with session_factory() as session:
+        item = Item(
+            product_no=1001,
+            name="상품",
+            status="wishlist",
+            tracking=True,
+            consecutive_failures=0,
+            created_at=datetime(2026, 11, 29, tzinfo=UTC),
+        )
+        session.add(item)
+        session.flush()
+        session.add_all(
+            PriceSnapshot(
+                item_id=item.id,
+                fetched_at=datetime(2026, 11, 29 + n, tzinfo=UTC),
+                price=1000 + n,
+                sold_out=False,
+            )
+            for n in range(2)
+        )
+        session.commit()
+
+    engine = create_db_engine(settings.db_url)
+    try:
+        config = _config()
+        with engine.begin() as connection:
+            config.attributes["connection"] = connection
+            command.downgrade(config, "0001")
+        columns = {column["name"] for column in inspect(engine).get_columns("items")}
+        run_migrations(engine)
+        with make_session_factory(engine)() as session:
+            prices = list(session.scalars(select(PriceSnapshot.price).order_by(PriceSnapshot.id)))
+    finally:
+        engine.dispose()
+
+    assert "last_fetch_attempt_at" not in columns
+    assert prices == [1000, 1001]
 
 
 def test_times_are_stored_as_utc(session_factory) -> None:

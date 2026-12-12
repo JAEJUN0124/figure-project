@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 import pytest
 from fastapi.testclient import TestClient
@@ -101,7 +102,19 @@ def test_entry_point_turns_the_job_on(monkeypatch, settings: Settings) -> None:
     monkeypatch.setattr(entry, "probe_port", lambda _settings: entry.PORT_FREE)
     monkeypatch.setattr(entry.uvicorn, "run", lambda app, **_options: served.append(app))
 
-    assert entry.main(["--no-browser"]) == 0
+    logger = logging.getLogger("figurevault")
+    try:
+        assert entry.main(["--no-browser"]) == 0
 
-    assert served[0].state.auto_collect is True
-    served[0].state.engine.dispose()
+        assert served[0].state.auto_collect is True
+        # 수집 결과가 실행 창에 보이도록 도구의 기록을 연결한다.
+        assert logger.isEnabledFor(logging.INFO)
+        assert len(logger.handlers) == 1
+        entry.show_tool_log()
+        assert len(logger.handlers) == 1
+    finally:
+        # 다른 테스트가 기록을 붙잡을 수 있게 되돌린다.
+        logger.handlers.clear()
+        logger.setLevel(logging.NOTSET)
+        logger.propagate = True
+        served[0].state.engine.dispose()
