@@ -13,7 +13,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from figurevault.errors import CollectionHalted, ShopRefused
+from figurevault.errors import CollectionHalted, FetchFailed, ShopRefused
 from figurevault.models import DataStatus, FetchLog, Item, ItemStatus, PriceSnapshot
 from figurevault.models.catalog import Catalog
 from figurevault.models.collection import CollectionRun, PriceCollection
@@ -427,6 +427,84 @@ def test_an_unreachable_shop_pauses_the_run_without_counting_failures(
     assert tool.fetcher.requests_today() == 5
 
 
+def test_a_request_that_reached_the_shop_once_is_not_sent_again_that_day(
+    session_factory, clock, shop, tool
+) -> None:
+    """첫 시도는 샵에 닿았고 다시 시도만 연결하지 못했다. 그 상품은 오늘 시도한 것이다."""
+    item_id = add_item(session_factory, 1001, attempted_at=day(-1))
+    add_item(session_factory, 1002, attempted_at=day(-1))
+    at(clock, day(0, 9))
+    shop.responses += [httpx.ReadError("끊김"), httpx.ConnectError("연결 실패")]
+
+    assert tool.collect() == CollectionRun(collected=1, failed=1)
+
+    assert requested(shop) == [1001, 1001, 1002]
+    assert stored(session_factory, item_id).consecutive_failures == 1
+    at(clock, day(0, 11))
+    assert tool.collect() == CollectionRun()
+    assert len(shop.requests) == 3
+
+
+def test_a_retry_does_not_slip_into_the_next_day(session_factory, clock, shop, tool) -> None:
+    """자정 직전에 연결하지 못했다. 다시 시도는 날짜가 바뀐 뒤라 보내지 않는다."""
+    item_id = add_item(session_factory, 1001, attempted_at=day(-1))
+    at(clock, day(0, 23, 59) + timedelta(seconds=55))
+    shop.responses.append(httpx.ConnectError("연결 실패"))
+
+    run = tool.collect()
+
+    assert run == CollectionRun(stopped=True)
+    assert run.cause == "unreachable"
+    assert shop.request_times == [day(0, 23, 59) + timedelta(seconds=55)]
+    assert stored(session_factory, item_id).last_fetch_attempt_at == day(-1)
+    # 새 날에는 4시 이후에 한 번만 요청한다.
+    at(clock, day(1, 4, 0))
+    assert tool.collect() == CollectionRun(collected=1)
+    assert len(shop.requests) == 2
+    assert len(prices(session_factory, item_id)) == 1
+
+
+def test_a_fetcher_that_never_announces_sending_still_gets_one_request_a_day(
+    session_factory, clock
+) -> None:
+    """보내기 전에 알려 주지 않는 수집기를 끼워도 하루 한 번은 지켜진다."""
+    first = add_item(session_factory, 1001, attempted_at=day(-1))
+    second = add_item(session_factory, 1002, attempted_at=day(-1))
+
+    class Silent:
+        def __init__(self) -> None:
+            self.calls: list[int] = []
+
+        async def fetch_product(
+            self, product_no: int, *, by_user: bool = False, before_send=None
+        ) -> ProductInfo:
+            self.calls.append(product_no)
+            if product_no == 1002:
+                raise FetchFailed("실패")
+            return ProductInfo(
+                product_no=product_no, name="상품", image_url=None, price=1000, sold_out=False
+            )
+
+        def requests_today(self) -> int:
+            return 0
+
+        def paused_today(self) -> bool:
+            return False
+
+        def halted(self) -> bool:
+            return False
+
+    fetcher = Silent()
+    collection = PriceCollection(session_factory, fetcher, now=clock.now, local_tz=UTC)
+    at(clock, day(0))
+
+    assert asyncio.run(collection.collect_due()) == CollectionRun(collected=1, failed=1)
+    assert asyncio.run(collection.collect_due()) == CollectionRun()
+    assert fetcher.calls == [1001, 1002]
+    assert stored(session_factory, first).last_fetch_attempt_at == day(0)
+    assert stored(session_factory, second).last_fetch_attempt_at == day(0)
+
+
 def test_a_connection_dropped_midway_counts_as_a_failure(session_factory, clock, shop, tool):
     """연결은 됐는데 응답을 받다가 끊긴 요청은 샵에 닿은 것이다. 그 상품의 실패로 센다."""
     failing = add_item(session_factory, 1001, attempted_at=day(-2))
@@ -450,7 +528,9 @@ def test_a_refusal_stops_the_run(session_factory, clock, shop, tool) -> None:
     refuse(shop)
 
     at(clock, day(0))
-    assert tool.collect() == CollectionRun(collected=1, stopped=True)
+    run = tool.collect()
+    assert run == CollectionRun(collected=1, stopped=True)
+    assert run.cause == "refused"
 
     # 거절은 상품의 실패가 아니다. 남은 상품에는 요청하지 않는다.
     assert requested(shop) == [1001, 1002]
@@ -618,7 +698,9 @@ def test_the_daily_limit_stops_the_run(session_factory, clock, shop, tool) -> No
         session.add_all(FetchLog(requested_at=day(0, 1), status_code=200) for _ in range(99))
         session.commit()
 
-    assert tool.collect() == CollectionRun(collected=1, stopped=True)
+    run = tool.collect()
+    assert run == CollectionRun(collected=1, stopped=True)
+    assert run.cause == "limit"
     assert len(shop.requests) == 1
     # 상한에 걸린 상품은 실패로 세지 않고 수집할 상품으로 남는다.
     with session_factory() as session:

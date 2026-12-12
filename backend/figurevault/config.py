@@ -26,7 +26,7 @@ USER_REQUEST_INTERVAL_SECONDS = 1
 DAILY_REQUEST_LIMIT = 100
 MAX_TRACKED_ITEMS = 50
 REFUSAL_STATUS_CODES = frozenset({403, 429, 503})
-# 샵에 요청을 보낸 날을 기준으로 이만큼 연속 거절되면 사용자가 풀 때까지 수집을 중지한다.
+# 샵의 응답을 받은 날을 기준으로 이만큼 연속 거절되면 사용자가 풀 때까지 수집을 중지한다.
 REFUSAL_DAYS_BEFORE_HALT = 3
 
 # 하루 1회 수집 (기획서 F-03, 5.2)
@@ -43,6 +43,9 @@ FAILURES_BEFORE_FAILED = 3
 
 # 외부 요청 통제 (기획서 9.1)
 REQUEST_TIMEOUT_SECONDS = 15
+# 연결하는 데 쓰는 시간. 요청 전체의 제한 시간보다 짧게 두어, 응답 없이 매달린 연결을
+# "샵에 닿지 못함"으로 구분할 수 있게 한다.
+CONNECT_TIMEOUT_SECONDS = 10
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 
 # 가져온 데이터 처리 (기획서 9.3)

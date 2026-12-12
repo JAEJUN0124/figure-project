@@ -712,6 +712,57 @@ def test_unreachable_shop_is_told_apart_from_other_failures(session_factory, clo
         asyncio.run(fetcher.fetch_product(1001))
     assert not isinstance(caught.value, ShopUnreachable)
 
+    # 한 번이라도 샵에 닿았으면 연결하지 못한 것으로 보지 않는다.
+    shop.responses += [httpx.ReadError("끊김"), httpx.ConnectError("연결 실패")]
+    with pytest.raises(FetchFailed) as caught:
+        asyncio.run(fetcher.fetch_product(1001))
+    assert not isinstance(caught.value, ShopUnreachable)
+
+
+def test_a_retry_is_not_sent_after_the_date_changes(session_factory, clock, shop) -> None:
+    fetcher = make_fetcher(session_factory, clock, shop)
+    asyncio.run(fetcher.fetch_product(1001))
+    # 자정 5초 전. 다시 시도하려면 10초를 기다려야 해 날짜가 바뀐다.
+    clock.advance(seconds=(datetime(2026, 12, 1, tzinfo=UTC) - clock.now()).total_seconds() - 5)
+    shop.responses.append(httpx.ReadError("끊김"))
+
+    with pytest.raises(FetchFailed) as caught:
+        asyncio.run(fetcher.fetch_product(1002))
+
+    assert not isinstance(caught.value, ShopUnreachable)
+    assert len(shop.requests) == 2
+    assert shop.request_times[-1] == datetime(2026, 11, 30, 23, 59, 55, tzinfo=UTC)
+
+
+def test_connecting_gives_up_before_the_whole_request_does(session_factory, monkeypatch) -> None:
+    """응답 없이 매달린 연결이 '연결하지 못함'으로 끝나려면 연결 제한 시간이 더 짧아야 한다."""
+    seen: list[httpx.Timeout] = []
+
+    class Recording(httpx.AsyncClient):
+        def __init__(self, *args, **kwargs) -> None:
+            seen.append(kwargs["timeout"])
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(fetcher_module.httpx, "AsyncClient", Recording)
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, text=product_page(1001)))
+
+    asyncio.run(Fetcher(session_factory, transport=transport).fetch_product(1001))
+
+    assert seen[0].connect == 10
+    assert seen[0].read == 15
+    assert seen[0].connect < fetcher_module.REQUEST_TIMEOUT_SECONDS
+
+
+def test_tiny_waits_still_let_the_fake_clock_move(session_factory, clock, shop) -> None:
+    """남은 간격이 100만분의 1초보다 작아도 기다림이 끝나야 한다."""
+    fetcher = make_fetcher(session_factory, clock, shop)
+    asyncio.run(fetcher.fetch_product(1001))
+    clock.elapsed += 10 - 2.27e-13
+
+    asyncio.run(fetcher.fetch_product(1002))
+
+    assert len(shop.requests) == 2
+
 
 def test_records_from_a_clock_that_ran_ahead_are_not_counted_as_today(
     session_factory, clock, shop

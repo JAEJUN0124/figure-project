@@ -35,7 +35,10 @@ class FakeClock:
 
     async def sleep(self, seconds: float) -> None:
         self.sleeps.append(seconds)
-        self.advance(seconds=seconds)
+        # timedelta를 거치면 100만분의 1초보다 작은 대기가 버려져 시계가 가지 않는다.
+        # 뒤로 가지 않는 시계에는 초를 그대로 더한다.
+        self.current += timedelta(seconds=seconds)
+        self.elapsed += seconds
 
     def advance(self, **kwargs) -> None:
         """시간이 흐른다. 두 시계가 함께 간다."""

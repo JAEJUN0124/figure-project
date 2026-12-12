@@ -64,6 +64,27 @@ def test_an_error_does_not_end_the_job(caplog) -> None:
     assert "수집 작업 중 오류" in caplog.text
 
 
+def test_job_notes_why_collection_stopped(caplog) -> None:
+    caplog.set_level(logging.INFO, logger="figurevault")
+    collection = FakeCollection(
+        [
+            CollectionRun(collected=2, failed=1, stopped=True, cause="refused"),
+            CollectionRun(stopped=True, cause="unreachable"),
+            # 이미 멈춘 상태에서 확인만 한 회차는 아무것도 남기지 않는다.
+            CollectionRun(stopped=True),
+        ]
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(run_daily_collection(collection, sleep=Sleeps(3)))
+
+    assert [record.getMessage() for record in caplog.records] == [
+        "수집: 성공 2건, 실패 1건",
+        "샵이 요청을 거절했습니다. 오늘은 수집을 멈춥니다.",
+        "샵에 연결하지 못했습니다. 60분 뒤에 수집을 다시 시도합니다.",
+    ]
+
+
 def test_server_runs_the_job_only_while_it_is_up(monkeypatch, settings: Settings) -> None:
     events: list[str] = []
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
 from typing import Protocol
 
@@ -57,10 +57,31 @@ class CollectionRun:
     failed: int = 0
     # 거절 응답, 하루 상한, 중지 상태, 끊긴 네트워크 때문에 수집할 상품을 남겨 두고 멈췄는지.
     stopped: bool = False
+    # 이번 수집에서 요청을 보내다가 멈췄다면 그 이유. 실행 창에 남기는 데만 쓴다.
+    cause: str | None = field(default=None, compare=False)
+
+
+STOPPED_BY_REFUSAL = "refused"
+STOPPED_BY_LIMIT = "limit"
+STOPPED_BY_HALT = "halted"
+STOPPED_UNREACHABLE = "unreachable"
 
 
 class _NoLongerDue(Exception):
     """차례를 기다리는 사이에 수집할 상품이 아니게 됨. 요청을 보내지 않는다."""
+
+
+class _Claim:
+    """수집기가 요청을 보내기 바로 전에 부르는 것. 불렸는지를 기억한다."""
+
+    def __init__(self, mark: Callable[[int], None], item_id: int) -> None:
+        self._mark = mark
+        self._item_id = item_id
+        self.made = False
+
+    def __call__(self) -> None:
+        self._mark(self._item_id)
+        self.made = True
 
 
 class PriceCollection:
@@ -95,27 +116,34 @@ class PriceCollection:
             return CollectionRun(stopped=True)
 
         collected = failed = 0
+
+        def stopped(cause: str) -> CollectionRun:
+            return CollectionRun(collected=collected, failed=failed, stopped=True, cause=cause)
+
         for item_id, product_no, attempted_before in due:
+            claim = _Claim(self._claim, item_id)
             try:
-                info = await self._fetcher.fetch_product(
-                    product_no, before_send=lambda item_id=item_id: self._claim(item_id)
-                )
+                info = await self._fetcher.fetch_product(product_no, before_send=claim)
             except _NoLongerDue:
                 continue
-            except (ShopRefused, CollectionHalted, DailyLimitReached):
-                # 상품의 문제가 아니다. 실패로 세지 않고, 남은 상품에도 요청하지 않는다.
-                return CollectionRun(collected=collected, failed=failed, stopped=True)
+            # 아래 셋은 상품의 문제가 아니다. 실패로 세지 않고, 남은 상품에도 요청하지 않는다.
+            except ShopRefused:
+                return stopped(STOPPED_BY_REFUSAL)
+            except CollectionHalted:
+                return stopped(STOPPED_BY_HALT)
+            except DailyLimitReached:
+                return stopped(STOPPED_BY_LIMIT)
             except ShopUnreachable:
                 # 요청이 샵에 닿지 않았다. 상품의 실패도 오늘의 시도도 아니므로 되돌려 두고,
                 # 한동안 쉰 뒤에 다시 시도한다. 네트워크가 끊긴 채로 하루 상한을 다 쓰지 않는다.
                 self._release(item_id, attempted_before)
                 self._retry_at = self._monotonic() + UNREACHABLE_RETRY_MINUTES * 60
-                return CollectionRun(collected=collected, failed=failed, stopped=True)
+                return stopped(STOPPED_UNREACHABLE)
             except AppError:
-                self._record_failure(item_id)
+                self._record_failure(item_id, attempted=claim.made)
                 failed += 1
             else:
-                self._record_success(item_id, info)
+                self._record_success(item_id, info, attempted=claim.made)
                 collected += 1
         return CollectionRun(collected=collected, failed=failed)
 
@@ -183,7 +211,12 @@ class PriceCollection:
                 item.last_fetch_attempt_at = attempted_before
                 session.commit()
 
-    def _record_success(self, item_id: int, info: ProductInfo) -> None:
+    def _record_success(self, item_id: int, info: ProductInfo, *, attempted: bool) -> None:
+        """`attempted`는 요청을 보낼 때 시도한 시각을 이미 남겼는지다.
+
+        수집기는 늘 보내기 전에 알려 주므로 보통 참이다. 알려 주지 않는 수집기를 끼웠더라도
+        같은 날 다시 요청하지 않게, 그때는 여기서 남긴다.
+        """
         fetched_at = self._now()
         with self._session_factory() as session:
             item = session.get(Item, item_id)
@@ -197,12 +230,16 @@ class PriceCollection:
             )
             item.last_fetch_success_at = fetched_at
             item.consecutive_failures = 0
+            if not attempted:
+                item.last_fetch_attempt_at = fetched_at
             session.commit()
 
-    def _record_failure(self, item_id: int) -> None:
+    def _record_failure(self, item_id: int, *, attempted: bool) -> None:
         with self._session_factory() as session:
             item = session.get(Item, item_id)
             if item is None:
                 return
             item.consecutive_failures += 1
+            if not attempted:
+                item.last_fetch_attempt_at = self._now()
             session.commit()

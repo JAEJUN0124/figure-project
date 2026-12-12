@@ -7,7 +7,7 @@
 어느 쪽이든 바로 앞 요청이 끝난 때부터 잰다. 하루 상한과 거절 응답 뒤의 중지는
 두 가지에 똑같이 적용된다.
 
-거절 응답을 받으면 그날은 더 요청하지 않는다. 샵에 요청을 보낸 날을 기준으로 3일 연속
+거절 응답을 받으면 그날은 더 요청하지 않는다. 샵의 응답을 받은 날을 기준으로 3일 연속
 거절되면 중지 상태가 되고, 사용자가 풀 때까지 어떤 요청도 보내지 않는다.
 """
 
@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from figurevault import APP_NAME, __version__
 from figurevault.config import (
+    CONNECT_TIMEOUT_SECONDS,
     DAILY_REQUEST_LIMIT,
     MAX_RESPONSE_BYTES,
     MIN_REQUEST_INTERVAL_SECONDS,
@@ -62,6 +63,10 @@ class _ResponseTooLarge(Exception):
 
 class _UnexpectedEncoding(Exception):
     pass
+
+
+class _DayChanged(Exception):
+    """다시 시도하려는데 날짜가 바뀜. 다시 시도하지 않는다."""
 
 
 class Fetcher:
@@ -153,11 +158,30 @@ class Fetcher:
     async def _get(
         self, url: str, interval: float, before_send: Callable[[], None] | None = None
     ) -> str:
+        sent_on: list[date] = []
+
+        def first_send() -> None:
+            if before_send is not None:
+                before_send()
+            sent_on.append(local_date(self._now(), self._local_tz))
+
+        def retry_send() -> None:
+            # 다시 시도는 처음 보낸 요청의 연장이라 `before_send`를 다시 부르지 않는다.
+            # 다만 간격을 기다리는 사이에 날짜가 바뀌었으면 보내지 않는다. 어제의 요청이
+            # 오늘의 요청으로 넘어가 하루 계산이 어긋나지 않게 한다.
+            if local_date(self._now(), self._local_tz) != sent_on[0]:
+                raise _DayChanged()
+
+        # 한 번이라도 샵에 닿았는지. 연결조차 못 한 시도만 있었을 때와 구분한다.
+        reached_shop = False
+        failure: Exception | None = None
         for attempt in range(1, MAX_ATTEMPTS + 1):
-            # 다시 시도할 때는 `before_send`를 부르지 않는다. 같은 요청의 연장이다.
-            status, body, failure = await self._send(
-                url, interval, before_send if attempt == 1 else None
-            )
+            try:
+                status, body, failure = await self._send(
+                    url, interval, first_send if attempt == 1 else retry_send
+                )
+            except _DayChanged:
+                break
             if status in REFUSAL_STATUS_CODES:
                 raise ShopRefused(f"거절 응답 {status}")
             if status == 404:
@@ -171,17 +195,18 @@ class Fetcher:
                 raise FetchFailed("응답 크기 상한 초과") from None
             if isinstance(failure, _UnexpectedEncoding):
                 raise FetchFailed("압축된 응답") from None
-            is_network_error = isinstance(failure, httpx.TransportError | TimeoutError)
-            if is_network_error and attempt < MAX_ATTEMPTS:
-                continue
-            if isinstance(failure, httpx.ConnectError | httpx.ConnectTimeout):
-                # 연결조차 하지 못했다. 요청이 샵에 닿지 않았으므로 부르는 쪽이 구분할 수 있게 한다.
-                raise ShopUnreachable(f"연결 실패: {type(failure).__name__}") from None
-            raise FetchFailed(f"요청 실패: {type(failure).__name__}") from None
-        raise FetchFailed("재시도 소진")  # pragma: no cover
+            if not isinstance(failure, httpx.ConnectError | httpx.ConnectTimeout):
+                reached_shop = True
+            if not isinstance(failure, httpx.TransportError | TimeoutError):
+                break
+        if not reached_shop:
+            # 모든 시도가 연결조차 하지 못했다. 요청이 샵에 닿지 않았으므로 부르는 쪽이
+            # 구분할 수 있게 한다.
+            raise ShopUnreachable(f"연결 실패: {type(failure).__name__}") from None
+        raise FetchFailed(f"요청 실패: {type(failure).__name__}") from None
 
     async def _send(
-        self, url: str, interval: float, before_send: Callable[[], None] | None
+        self, url: str, interval: float, before_send: Callable[[], None]
     ) -> tuple[int | None, str, Exception | None]:
         """차례가 오면 요청을 한 번 보낸다. (응답 코드, 본문, 실패)를 돌려준다.
 
@@ -194,8 +219,7 @@ class Fetcher:
                 self._ensure_allowed()
                 wait = self._interval_left(interval)
                 if wait <= 0:
-                    if before_send is not None:
-                        before_send()
+                    before_send()
                     return await self._send_now(url)
             await self._sleep(wait)
 
@@ -245,7 +269,7 @@ class Fetcher:
                 verify=self._ssl_context if self._ssl_context is not None else True,
                 follow_redirects=False,
                 trust_env=False,
-                timeout=REQUEST_TIMEOUT_SECONDS,
+                timeout=httpx.Timeout(REQUEST_TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT_SECONDS),
                 headers={
                     "User-Agent": USER_AGENT,
                     "Accept": "text/html",
