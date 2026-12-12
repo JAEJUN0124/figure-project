@@ -1,17 +1,32 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { NAME_MAX_LENGTH, type Item } from '../../models/types';
-import { IconButton, IconLink } from '../common/IconButton';
-import { CheckIcon, CloseIcon, ExternalLinkIcon, PencilIcon } from '../common/icons';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
+import { NAME_MAX_LENGTH } from '../../models/types';
+import { IconButton, IconLink } from './IconButton';
+import { CheckIcon, CloseIcon, ExternalLinkIcon, PencilIcon } from './icons';
 
 interface Props {
-  item: Item;
+  /** 지금 이름. 고치기 시작할 때 입력칸에 넣는다. */
+  name: string;
+  /** 샵 상품 페이지 주소. */
+  shopUrl: string;
   /** 상품명 요소의 id. 같은 줄의 다른 조작 요소가 대상을 가리킬 때 쓴다. */
   nameId: string;
-  /** 이 줄이 서버 응답을 기다리는 중. 그동안은 고치거나 취소할 수 없다. */
+  /** 서버 응답을 기다리는 중. 그동안은 고치거나 취소할 수 없다. */
   saving: boolean;
+  /**
+   * 고치지 않을 때 보여 줄 상품명 요소. id는 `nameId`, 클래스는 `name__text`로 준다.
+   * 목록에서는 상세 화면으로 가는 링크이고, 상세 화면에서는 제목이다.
+   */
+  children: ReactNode;
   /** 이름을 저장한다. 성공하면 true. */
   onRename: (name: string) => Promise<boolean>;
-  /** 수정을 그만둘 때 그 줄의 실패 이유를 지운다. */
+  /** 수정을 그만둘 때 실패 이유를 지운다. */
   onDismissError: () => void;
 }
 
@@ -19,9 +34,17 @@ interface Props {
  * 상품명과 그 옆의 동작(이름 수정, 샵에서 보기).
  * 이름 수정을 누르면 상품명이 같은 자리에서 입력칸으로 바뀐다. Enter로 저장, Esc로 취소.
  */
-export function ItemName({ item, nameId, saving, onRename, onDismissError }: Props) {
+export function ItemName({
+  name,
+  shopUrl,
+  nameId,
+  saving,
+  children,
+  onRename,
+  onDismissError,
+}: Props) {
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(item.name);
+  const [draft, setDraft] = useState(name);
   const inputRef = useRef<HTMLInputElement>(null);
   const editButtonRef = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef(false);
@@ -38,7 +61,7 @@ export function ItemName({ item, nameId, saving, onRename, onDismissError }: Pro
   }, [editing]);
 
   const startEditing = () => {
-    setDraft(item.name);
+    setDraft(name);
     setEditing(true);
   };
 
@@ -62,7 +85,7 @@ export function ItemName({ item, nameId, saving, onRename, onDismissError }: Pro
     if (saved) {
       stopEditing();
     } else {
-      // 적은 이름을 그대로 두고 다시 고칠 수 있게 한다. 이유는 줄 아래에 보인다.
+      // 적은 이름을 그대로 두고 다시 고칠 수 있게 한다. 이유는 가까운 자리에 보인다.
       inputRef.current?.focus();
     }
   };
@@ -78,7 +101,7 @@ export function ItemName({ item, nameId, saving, onRename, onDismissError }: Pro
     return (
       <form className="name name--editing" onSubmit={handleSubmit} noValidate>
         <span id={nameId} hidden>
-          {item.name}
+          {name}
         </span>
         <label className="visually-hidden" htmlFor={inputId}>
           상품명
@@ -108,9 +131,7 @@ export function ItemName({ item, nameId, saving, onRename, onDismissError }: Pro
 
   return (
     <div className="name">
-      <span id={nameId} className="name__text" title={item.name}>
-        {item.name}
-      </span>
+      {children}
       <IconButton
         ref={editButtonRef}
         label="이름 수정"
@@ -119,7 +140,7 @@ export function ItemName({ item, nameId, saving, onRename, onDismissError }: Pro
       >
         <PencilIcon />
       </IconButton>
-      <IconLink label="샵에서 보기" href={item.shop_url} aria-describedby={nameId}>
+      <IconLink label="샵에서 보기" href={shopUrl} aria-describedby={nameId}>
         <ExternalLinkIcon />
       </IconLink>
     </div>

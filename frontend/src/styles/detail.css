@@ -1,0 +1,299 @@
+/* 상세 화면: 상단 띠의 상품과 현재가, 본문의 기간·상태·추적 줄과 가격 그래프. */
+
+/* --- 상단 띠: 이미지 옆에 상품명, 현재가, 등록 때·최저·수집 --- */
+
+.detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px 32px;
+}
+
+/* 서버 응답을 기다리는 동안. */
+.detail.is-saving,
+.detail-controls.is-saving {
+  cursor: progress;
+}
+
+.detail .thumb {
+  width: 128px;
+  height: 128px;
+  border-radius: 14px;
+  background: var(--on-black-fill-strong);
+}
+
+.detail__text {
+  flex: 1 1 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* 상세에서는 긴 이름도 줄이지 않고 다 보여 준다. */
+.detail .name__text {
+  display: block;
+  -webkit-line-clamp: none;
+  line-clamp: none;
+  font-size: 1.375rem; /* 22px */
+  font-weight: 700;
+  line-height: 1.875rem;
+}
+
+/* 누르는 자리(44px)가 줄 높이(30px)를 늘리지 않게 위아래로 겹친다. */
+.detail .name .icon-button {
+  margin-top: -7px;
+  margin-bottom: -7px;
+}
+
+.detail .name__input {
+  height: 44px;
+  margin-top: -7px;
+  margin-bottom: -7px;
+  background: var(--on-black-fill);
+  color: var(--white);
+  font-size: var(--text-xl);
+  font-weight: 700;
+}
+
+.detail__error {
+  color: var(--red-on-black);
+  font-size: var(--text-sm);
+}
+
+/* 현재가 옆에 등록 때 대비 변동을 적는다. 자리가 모자라면 아래로 내려간다. */
+.detail__figure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 16px;
+}
+
+.detail__figure .change {
+  font-size: var(--text-md);
+}
+
+.detail__price {
+  font-size: 2.75rem; /* 44px */
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.detail__unit {
+  margin-left: 4px;
+  color: var(--on-black-muted);
+  font-size: var(--text-lg);
+  font-weight: 400;
+}
+
+.detail__price--soldout,
+.detail__price--none {
+  color: var(--on-black-muted);
+}
+
+.detail__price--none {
+  font-weight: 400;
+}
+
+.detail__soldout {
+  margin-right: 12px;
+  color: var(--red-on-black);
+  font-size: var(--text-lg);
+  font-weight: 400;
+}
+
+.detail__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 28px;
+  margin: 0;
+  color: var(--on-black-muted);
+  font-size: var(--text-xs);
+}
+
+.detail__fact {
+  display: flex;
+  gap: 8px;
+}
+
+.detail__fact dd {
+  margin: 0;
+  color: var(--white);
+  font-variant-numeric: tabular-nums;
+}
+
+.detail__fact .detail__alert {
+  color: var(--red-on-black);
+}
+
+/* 불러오는 동안 이름, 가격, 아래 값의 자리를 같은 높이로 채운다. */
+.detail__skeleton {
+  display: block;
+  max-width: 100%;
+  border-radius: 8px;
+  background: var(--on-black-fill-strong);
+}
+
+.detail__skeleton--name {
+  width: 280px;
+  height: 1.875rem;
+}
+
+.detail__skeleton--price {
+  width: 220px;
+  height: calc(2.75rem * 1.1);
+}
+
+.detail__skeleton--facts {
+  width: 320px;
+  height: 1.25rem;
+  border-radius: 4px;
+}
+
+/* --- 본문 첫 줄: 왼쪽에 기간 고르기, 오른쪽에 상태 메뉴와 추적 스위치 --- */
+
+.detail-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.detail-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 24px;
+}
+
+.detail-controls__item {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.detail-head__error {
+  color: var(--red);
+  font-size: var(--text-xs);
+}
+
+/* --- 가격 그래프: 놓인 자리의 너비대로 그리므로 글자는 늘 12px이다 --- */
+
+.chart {
+  min-width: 0;
+}
+
+.chart__svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart__grid {
+  stroke: var(--fill-strong);
+  stroke-width: 1;
+}
+
+/* 글자 크기는 rem이 아니라 px이다. 그래프의 여백을 12px 글자의 너비로 계산한다. */
+.chart__label {
+  fill: var(--muted);
+  font-size: 12px;
+}
+
+.chart__label--start {
+  text-anchor: start;
+}
+
+.chart__label--middle {
+  text-anchor: middle;
+}
+
+.chart__label--end {
+  text-anchor: end;
+}
+
+.chart__line {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.chart__end {
+  fill: var(--ink);
+}
+
+.chart__lowest {
+  fill: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* --- 불러오는 중: 첫 줄과 그래프의 선이 놓일 자리에 회색 표시 --- */
+
+.detail-loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--body-gap);
+}
+
+.detail-loading__controls {
+  display: flex;
+  align-items: center;
+  height: var(--hit);
+}
+
+/* 그래프(높이 300px)에서 세로축이 차지하는 구간만 채운다. */
+.chart-skeleton {
+  display: block;
+  height: 192px;
+  margin: 56px 0 52px;
+  border-radius: var(--radius);
+  background: var(--fill-strong);
+}
+
+/* 좁은 화면: 이미지와 글자를 줄인다 (목업 보드 5-1). */
+@media (max-width: 599.98px) {
+  .detail .thumb {
+    width: 72px;
+    height: 72px;
+  }
+
+  .detail .name__text {
+    font-size: 1.125rem; /* 18px */
+    line-height: 1.5rem;
+  }
+
+  .detail .name .icon-button {
+    margin-top: -10px;
+    margin-bottom: -10px;
+  }
+
+  .detail .name__input {
+    height: 40px;
+    margin: -8px 4px -8px -8px;
+    padding: 0 8px;
+    font-size: 1.125rem;
+  }
+
+  .detail__price {
+    font-size: 2.125rem; /* 34px */
+  }
+
+  .detail__skeleton--name {
+    height: 1.5rem;
+  }
+
+  .detail__skeleton--price {
+    height: calc(2.125rem * 1.1);
+  }
+
+  /* 좁은 그래프는 높이가 230px이다. */
+  .chart-skeleton {
+    height: 134px;
+    margin: 44px 0 52px;
+  }
+}

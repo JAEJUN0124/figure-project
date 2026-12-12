@@ -6,6 +6,7 @@ import './styles/tokens.css';
 import './styles/base.css';
 import './styles/list.css';
 import './styles/stats.css';
+import './styles/detail.css';
 
 const root = document.getElementById('root');
 if (root === null) {

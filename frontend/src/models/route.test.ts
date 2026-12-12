@@ -1,22 +1,80 @@
 import { describe, expect, it } from 'vitest';
-import { SCREEN_PATHS, SCREENS, screenFromPath } from './route';
+import {
+  itemPath,
+  pathOfPlace,
+  placeFromPath,
+  SCREEN_PATHS,
+  SCREENS,
+  toggleScreen,
+  type Place,
+} from './route';
 
-describe('screenFromPath', () => {
+describe('placeFromPath', () => {
   it('화면마다 정한 주소는 그 화면으로 돌아온다', () => {
     for (const screen of SCREENS) {
-      expect(screenFromPath(SCREEN_PATHS[screen])).toBe(screen);
+      expect(placeFromPath(SCREEN_PATHS[screen])).toEqual({ screen });
     }
   });
 
   it('끝에 붙은 빗금은 무시한다', () => {
-    expect(screenFromPath('/stats/')).toBe('stats');
+    expect(placeFromPath('/stats/')).toEqual({ screen: 'stats' });
+    expect(placeFromPath('/items/12/')).toEqual({ screen: 'detail', itemId: 12 });
   });
 
   it('모르는 경로와 비슷한 경로는 목록으로 본다', () => {
-    expect(screenFromPath('')).toBe('list');
-    expect(screenFromPath('/nothing')).toBe('list');
-    expect(screenFromPath('/stats/2026')).toBe('list');
-    expect(screenFromPath('/statsx')).toBe('list');
-    expect(screenFromPath('/STATS')).toBe('list');
+    for (const path of ['', '/nothing', '/stats/2026', '/statsx', '/STATS']) {
+      expect(placeFromPath(path)).toEqual({ screen: 'list' });
+    }
+  });
+
+  it('상품 번호가 붙은 주소는 그 상품의 상세 화면이다', () => {
+    expect(placeFromPath('/items/1')).toEqual({ screen: 'detail', itemId: 1 });
+    expect(placeFromPath('/items/2048')).toEqual({ screen: 'detail', itemId: 2048 });
+  });
+
+  it.each([
+    '/items',
+    '/items/',
+    '/items/0',
+    '/items/-3',
+    '/items/012',
+    '/items/1.5',
+    '/items/1e3',
+    '/items/abc',
+    '/items/12/history',
+    '/item/12',
+    '/ITEMS/12',
+    '/items/99999999999999999999',
+  ])('양의 정수 번호가 아닌 주소(%s)는 목록으로 본다', (path) => {
+    expect(placeFromPath(path)).toEqual({ screen: 'list' });
+  });
+});
+
+describe('pathOfPlace', () => {
+  it('주소로 바꾼 것을 다시 읽으면 같은 곳이다', () => {
+    const places: Place[] = [
+      { screen: 'list' },
+      { screen: 'stats' },
+      { screen: 'detail', itemId: 7 },
+    ];
+    for (const place of places) {
+      expect(placeFromPath(pathOfPlace(place))).toEqual(place);
+    }
+  });
+
+  it('상세 화면의 주소는 /items/<id>다', () => {
+    expect(itemPath(7)).toBe('/items/7');
+    expect(pathOfPlace({ screen: 'detail', itemId: 7 })).toBe('/items/7');
+  });
+});
+
+describe('toggleScreen', () => {
+  it('상세 화면에서는 목록이 고른 칸이다', () => {
+    expect(toggleScreen({ screen: 'detail', itemId: 7 })).toBe('list');
+  });
+
+  it('목록과 통계는 그 화면이 고른 칸이다', () => {
+    expect(toggleScreen({ screen: 'list' })).toBe('list');
+    expect(toggleScreen({ screen: 'stats' })).toBe('stats');
   });
 });

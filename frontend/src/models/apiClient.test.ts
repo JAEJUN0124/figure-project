@@ -13,6 +13,11 @@ const ITEM = {
   tracking: true,
   price: 32900,
   sold_out: false,
+  first_price: 34900,
+  lowest_price: 32900,
+  data_status: 'ok',
+  purchase_price: null,
+  purchase_date: null,
   last_fetched_at: '2026-11-30T04:00:12Z',
   created_at: '2026-11-29T11:20:00Z',
 };

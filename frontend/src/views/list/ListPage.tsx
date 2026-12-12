@@ -22,9 +22,16 @@ function focusFilterIfFocusLost(filter: StatusFilter) {
   });
 }
 
+interface Props {
+  /** 목록이 지금 보이는 화면인지. 다른 화면을 보는 동안에도 목록은 남아 있다. */
+  shown: boolean;
+  /** 상품명을 눌렀을 때 상세 화면으로 옮긴다. */
+  onOpenItem: (itemId: number) => void;
+}
+
 /** 목록 화면 (docs/screens.md 2장): 등록 영역, 상태 고르기, 상품 목록. */
-export function ListPage() {
-  const { collector, registration, list, notice, now, reload } = useListScreen();
+export function ListPage({ shown, onOpenItem }: Props) {
+  const { collector, registration, list, notice, now, reload } = useListScreen({ shown });
   const { load, filter } = list;
 
   const handleChangeStatus = async (id: number, status: ItemStatus) => {
@@ -65,6 +72,7 @@ export function ListPage() {
             now={now}
             saving={list.savingIds.has(item.id)}
             error={list.rowErrors[item.id]}
+            onOpen={onOpenItem}
             onRename={list.rename}
             onChangeStatus={handleChangeStatus}
             onSetTracking={list.setTracking}

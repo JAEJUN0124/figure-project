@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { formatAmount, formatExactTime, formatRelativeTime, formatResultCount } from './format';
+import {
+  describeChange,
+  formatAmount,
+  formatAttention,
+  formatExactTime,
+  formatLongDate,
+  formatMonthDay,
+  formatRelativeTime,
+  formatResultCount,
+} from './format';
 
 describe('formatAmount', () => {
   it('천 단위로 끊는다', () => {
@@ -85,5 +94,51 @@ describe('formatResultCount', () => {
     expect(formatResultCount(5, 5)).toBe('5개');
     expect(formatResultCount(null, 21)).toBe('21개');
     expect(formatResultCount(3, 21)).toBe('21개');
+  });
+});
+
+describe('describeChange', () => {
+  it('오른 값은 방향과 크기로 나눈다', () => {
+    expect(describeChange(12000)).toEqual({ direction: 'up', amount: '12,000' });
+  });
+
+  it('내린 값은 부호를 떼고 크기만 적는다', () => {
+    expect(describeChange(-2000)).toEqual({ direction: 'down', amount: '2,000' });
+    expect(describeChange(-1250000)).toEqual({ direction: 'down', amount: '1,250,000' });
+  });
+
+  it('변동이 없거나 모르면 적지 않는다', () => {
+    expect(describeChange(0)).toBeNull();
+    expect(describeChange(null)).toBeNull();
+  });
+});
+
+describe('formatAttention', () => {
+  it('갱신 지연과 수집 실패의 수를 함께 적는다', () => {
+    expect(formatAttention(1, 1)).toBe('지연 1 · 실패 1');
+    expect(formatAttention(12, 3)).toBe('지연 12 · 실패 3');
+  });
+
+  it('없는 쪽은 적지 않는다', () => {
+    expect(formatAttention(2, 0)).toBe('지연 2');
+    expect(formatAttention(0, 4)).toBe('실패 4');
+  });
+
+  it('둘 다 없으면 null', () => {
+    expect(formatAttention(0, 0)).toBeNull();
+  });
+});
+
+describe('formatMonthDay', () => {
+  it('월과 일을 두 자리로 맞춰 점으로 잇는다', () => {
+    expect(formatMonthDay(10, 2)).toBe('10.02');
+    expect(formatMonthDay(1, 31)).toBe('01.31');
+    expect(formatMonthDay(12, 1)).toBe('12.01');
+  });
+});
+
+describe('formatLongDate', () => {
+  it('읽어 줄 수 있게 연월일을 풀어 적는다', () => {
+    expect(formatLongDate(2026, 10, 2)).toBe('2026년 10월 2일');
   });
 });

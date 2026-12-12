@@ -1,10 +1,15 @@
-import { STATUS_OPTIONS } from '../../models/labels';
+import { DATA_STATUS_LABELS, STATUS_OPTIONS } from '../../models/labels';
+import { priceChange } from '../../models/priceChange';
 import type { Item, ItemStatus } from '../../models/types';
-import { formatAmount, formatExactTime, formatRelativeTime } from '../common/format';
+import { FetchedTime } from '../common/FetchedTime';
+import { formatAmount } from '../common/format';
+import { ItemLink } from '../common/ItemLink';
+import { ItemName } from '../common/ItemName';
+import { Price } from '../common/Price';
+import { PriceChange } from '../common/PriceChange';
 import { SelectMenu } from '../common/SelectMenu';
 import { Thumbnail } from '../common/Thumbnail';
 import { TrackingSwitch } from '../common/TrackingSwitch';
-import { ItemName } from './ItemName';
 
 interface Props {
   item: Item;
@@ -14,71 +19,60 @@ interface Props {
   saving: boolean;
   /** 이 줄 아래에 보여 줄 실패 이유. */
   error: string | undefined;
+  /** 상품명을 눌렀을 때 상세 화면으로 옮긴다. */
+  onOpen: (id: number) => void;
   onRename: (id: number, name: string) => Promise<boolean>;
   onChangeStatus: (id: number, status: ItemStatus) => void;
   onSetTracking: (id: number, tracking: boolean) => void;
   onDismissError: (id: number) => void;
 }
 
-function Price({ item }: { item: Item }) {
-  if (item.price === null) {
-    return (
-      <p className="price price--none">
-        <span aria-hidden="true">—</span>
-        <span className="visually-hidden">가격 없음</span>
-      </p>
-    );
-  }
-  const soldOut = item.sold_out === true;
-  return (
-    <p className={soldOut ? 'price price--soldout' : 'price'}>
-      {soldOut && <span className="price__soldout">품절</span>}
-      {formatAmount(item.price)}
-      <span className="price__unit">원</span>
-    </p>
-  );
-}
-
-/** 마지막으로 수집에 성공한 시각. 마우스를 올리면 정확한 시각이 뜬다. */
-function FetchedTime({ iso, now }: { iso: string | null; now: number }) {
-  const relative = iso === null ? null : formatRelativeTime(iso, now);
-  if (iso === null || relative === null) {
-    return <>수집 기록 없음</>;
-  }
-  return (
-    <time dateTime={iso} title={formatExactTime(iso) ?? undefined}>
-      <span className="visually-hidden">마지막 수집 </span>
-      {relative}
-    </time>
-  );
-}
-
-/** 상품 한 줄: 이미지, 이름, 수집 시각, 상태, 추적, 현재가. */
+/** 상품 한 줄: 이미지, 이름, 수집 시각과 데이터 상태·최저가, 상태, 추적, 현재가와 변동. */
 export function ItemRow({
   item,
   now,
   saving,
   error,
+  onOpen,
   onRename,
   onChangeStatus,
   onSetTracking,
   onDismissError,
 }: Props) {
   const nameId = `item-${item.id}-name`;
+  const dataAlert = DATA_STATUS_LABELS[item.data_status];
+  const change = priceChange(item);
 
   return (
     <li className={saving ? 'row is-saving' : 'row'} aria-busy={saving}>
       <Thumbnail url={item.image_url} />
       <div className="row__text">
         <ItemName
-          item={item}
+          name={item.name}
+          shopUrl={item.shop_url}
           nameId={nameId}
           saving={saving}
           onRename={(name) => onRename(item.id, name)}
           onDismissError={() => onDismissError(item.id)}
-        />
+        >
+          <ItemLink
+            id={nameId}
+            className="name__text"
+            itemId={item.id}
+            title={item.name}
+            onOpen={onOpen}
+          >
+            {item.name}
+          </ItemLink>
+        </ItemName>
         <p className="row__sub">
-          <FetchedTime iso={item.last_fetched_at} now={now} />
+          <span>
+            <FetchedTime iso={item.last_fetched_at} now={now} fallback="수집 기록 없음" spoken />
+          </span>
+          {dataAlert !== null && <span className="row__alert">{dataAlert}</span>}
+          {item.lowest_price !== null && (
+            <span className="row__lowest">최저 {formatAmount(item.lowest_price)}</span>
+          )}
         </p>
       </div>
       <SelectMenu
@@ -95,7 +89,12 @@ export function ItemRow({
         onChange={(tracking) => onSetTracking(item.id, tracking)}
       />
       <div className="row__price">
-        <Price item={item} />
+        <Price price={item.price} soldOut={item.sold_out === true} />
+        {change !== null && change !== 0 && (
+          <p className="row__change">
+            <PriceChange change={change} />
+          </p>
+        )}
       </div>
       {error !== undefined && (
         <p className="row__error" role="alert">

@@ -1,5 +1,12 @@
 import type { Screen } from './route';
-import { ITEM_STATUSES, type ItemStatus } from './types';
+import { ITEM_STATUSES, type DataStatus, type ItemStatus } from './types';
+
+export const APP_NAME = 'FigureVault';
+
+/** 브라우저 탭의 제목. 목록은 도구 이름만 적고, 나머지는 화면 이름이나 상품명을 앞에 붙인다. */
+export function documentTitle(name: string | null): string {
+  return name === null ? APP_NAME : `${name} · ${APP_NAME}`;
+}
 
 /** 화면 이동 토글에 적는 화면 이름. */
 export const SCREEN_LABELS: Record<Screen, string> = {
@@ -18,3 +25,12 @@ export const STATUS_LABELS: Record<ItemStatus, string> = {
 export const STATUS_OPTIONS: readonly { value: ItemStatus; label: string }[] = ITEM_STATUSES.map(
   (status) => ({ value: status, label: STATUS_LABELS[status] }),
 );
+
+/** 가격 기록에 문제가 있을 때 적는 말. 정상이거나 추적을 꺼 둔 상품에는 적지 않는다(null). */
+export const DATA_STATUS_LABELS: Record<DataStatus, string | null> = {
+  ok: null,
+  untracked: null,
+  stale: '갱신 지연',
+  failed: '수집 실패',
+  halted: '수집 중지',
+};

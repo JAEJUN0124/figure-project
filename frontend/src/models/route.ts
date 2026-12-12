@@ -1,5 +1,6 @@
-// 화면과 주소의 대응. 화면은 목록과 통계 둘이다 (docs/screens.md 1장).
+// 화면과 주소의 대응. 화면은 목록, 통계, 상세 셋이다 (docs/screens.md 1장).
 
+/** 화면 이동 토글에 놓이는 화면. 상세는 토글에 없고 상품명을 눌러 들어간다. */
 export const SCREENS = ['list', 'stats'] as const;
 
 export type Screen = (typeof SCREENS)[number];
@@ -9,8 +10,35 @@ export const SCREEN_PATHS: Record<Screen, string> = {
   stats: '/stats',
 };
 
-/** 주소의 경로가 가리키는 화면. 모르는 경로는 목록으로 본다. */
-export function screenFromPath(pathname: string): Screen {
+/** 지금 보여 줄 곳. 상세는 어느 상품인지(id)를 함께 가진다. */
+export type Place = { screen: Screen } | { screen: 'detail'; itemId: number };
+
+/** 상세 화면의 주소: `/items/<id>`. id는 앞에 0이 없는 양의 정수다. */
+const ITEM_PATH = /^\/items\/([1-9]\d*)$/;
+
+export function itemPath(itemId: number): string {
+  return `/items/${itemId}`;
+}
+
+export function pathOfPlace(place: Place): string {
+  return place.screen === 'detail' ? itemPath(place.itemId) : SCREEN_PATHS[place.screen];
+}
+
+/** 주소의 경로가 가리키는 곳. 모르는 경로는 목록으로 본다. */
+export function placeFromPath(pathname: string): Place {
   const trimmed = pathname.replace(/\/+$/, '');
-  return trimmed === SCREEN_PATHS.stats ? 'stats' : 'list';
+  if (trimmed === SCREEN_PATHS.stats) {
+    return { screen: 'stats' };
+  }
+  const itemId = Number(ITEM_PATH.exec(trimmed)?.[1]);
+  // 너무 큰 수는 정확히 담지 못하므로 상품 번호로 보지 않는다.
+  if (Number.isSafeInteger(itemId)) {
+    return { screen: 'detail', itemId };
+  }
+  return { screen: 'list' };
+}
+
+/** 토글에서 고른 칸으로 표시할 화면. 상세는 목록에서 들어간 화면이라 `목록`이다. */
+export function toggleScreen(place: Place): Screen {
+  return place.screen === 'detail' ? 'list' : place.screen;
 }

@@ -41,7 +41,10 @@ export interface ItemListController {
   /** 서버 응답을 기다리는 상품의 id. */
   savingIds: ReadonlySet<number>;
   setFilter: (filter: StatusFilter) => void;
+  /** 처음부터 다시 불러온다. 그동안 목록 자리에는 불러오는 중 표시가 놓인다. */
   reload: () => void;
+  /** 보이던 줄을 그대로 둔 채 조용히 다시 읽는다. 실패하면 앞의 값을 그대로 둔다. */
+  refresh: () => void;
   addItem: (item: Item) => void;
   rename: (id: number, name: string) => Promise<boolean>;
   changeStatus: (id: number, status: ItemStatus) => Promise<boolean>;
@@ -68,10 +71,19 @@ export function useItemList({ announce }: Options): ItemListController {
   const [savingIds, setSavingIds] = useState<ReadonlySet<number>>(() => new Set());
   const loadSeq = useRef(0);
   const savingRef = useRef(new Set<number>());
+  // 조용히 다시 읽을지 정할 때 쓴다. 화면에 반영되기 전의 값도 알아야 해서 따로 둔다.
+  const phaseRef = useRef<ListLoad['phase']>('loading');
+  /** 이 화면에서 목록을 바꿀 때마다(수정, 등록) 올린다. */
+  const editSeq = useRef(0);
+
+  const changeLoad = useCallback((next: ListLoad) => {
+    phaseRef.current = next.phase;
+    setLoad(next);
+  }, []);
 
   const reload = useCallback(() => {
     const seq = ++loadSeq.current;
-    setLoad({ phase: 'loading' });
+    changeLoad({ phase: 'loading' });
     fetchItemList().then(
       (list) => {
         if (seq !== loadSeq.current) {
@@ -80,22 +92,57 @@ export function useItemList({ announce }: Options): ItemListController {
         setItems(list.items);
         setRowErrors({});
         setTrackedLimit(list.tracked_limit);
-        setLoad({ phase: 'ready' });
+        changeLoad({ phase: 'ready' });
       },
       () => {
         if (seq !== loadSeq.current) {
           return;
         }
-        setLoad({ phase: 'failed' });
+        changeLoad({ phase: 'failed' });
       },
     );
-  }, []);
+  }, [changeLoad]);
 
   useEffect(() => {
     reload();
   }, [reload]);
 
+  /**
+   * 하루 1회 수집이나 상세 화면에서 바뀐 값을 조용히 다시 읽는다.
+   * 줄 아래의 실패 이유와 고치던 이름은 건드리지 않는다.
+   */
+  const refresh = useCallback(() => {
+    // 처음 읽는 중이면 그 응답을 기다린다. 읽지 못한 채였다면 처음부터 다시 읽는다.
+    if (phaseRef.current === 'loading') {
+      return;
+    }
+    if (phaseRef.current === 'failed') {
+      reload();
+      return;
+    }
+    const seq = ++loadSeq.current;
+    const edits = editSeq.current;
+    fetchItemList().then(
+      (list) => {
+        // 읽는 사이에 수정이나 등록이 있었으면 이 응답이 더 옛 값일 수 있다. 버린다.
+        if (
+          seq !== loadSeq.current ||
+          edits !== editSeq.current ||
+          savingRef.current.size > 0
+        ) {
+          return;
+        }
+        setItems(list.items);
+        setTrackedLimit(list.tracked_limit);
+      },
+      () => {
+        // 실패하면 앞의 값을 그대로 둔다.
+      },
+    );
+  }, [reload]);
+
   const addItem = useCallback((item: Item) => {
+    editSeq.current += 1;
     setItems((current) => [item, ...current.filter((other) => other.id !== item.id)]);
     // 새 상품은 위시리스트로 들어온다. 다른 상태만 보고 있었다면 새 상품이 보이게 전체로 옮긴다.
     setFilter((current) => (current === 'all' || current === item.status ? current : 'all'));
@@ -121,8 +168,10 @@ export function useItemList({ announce }: Options): ItemListController {
       savingRef.current.add(id);
       setSavingIds(new Set(savingRef.current));
       clearRowError(id);
+      editSeq.current += 1;
       try {
         const updated = await updateItem(id, patch);
+        editSeq.current += 1;
         setItems((current) => current.map((item) => (item.id === id ? updated : item)));
         announce(describe(updated));
         return true;
@@ -214,6 +263,7 @@ export function useItemList({ announce }: Options): ItemListController {
     savingIds,
     setFilter,
     reload,
+    refresh,
     addItem,
     rename,
     changeStatus,

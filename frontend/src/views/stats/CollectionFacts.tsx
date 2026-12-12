@@ -1,11 +1,15 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
+import type { CollectorResume } from '../../controllers/useStatsScreen';
 import type { Stats } from '../../models/types';
-import { formatExactTime, formatRelativeTime } from '../common/format';
+import { FetchedTime } from '../common/FetchedTime';
+import { formatAttention } from '../common/format';
 
 interface Props {
   /** 아직 모르면 null. 그동안은 값 자리에 회색 표시를 둔다. */
   collection: Stats['collection'] | null;
   now: number;
+  /** 수집 중지를 푸는 동작. */
+  resume: CollectorResume;
 }
 
 const TITLE_ID = 'collection-title';
@@ -21,25 +25,31 @@ function Fact({ label, alert, children }: { label: string; alert?: boolean; chil
 
 const pending = <span className="skeleton-bar fact__skeleton" aria-hidden="true" />;
 
-/** 수집 구역: 추적 수, 오늘 샵에 보낸 요청 수, 마지막 수집 시각. */
-export function CollectionFacts({ collection, now }: Props) {
-  let lastFetched: ReactNode = pending;
-  if (collection !== null) {
-    const iso = collection.last_fetched_at;
-    const relative = iso === null ? null : formatRelativeTime(iso, now);
-    lastFetched =
-      iso === null || relative === null ? (
-        '없음'
-      ) : (
-        <time dateTime={iso} title={formatExactTime(iso) ?? undefined}>
-          {relative}
-        </time>
-      );
-  }
+/**
+ * 수집 구역: 추적 수, 오늘 샵에 보낸 요청 수, 마지막 수집 시각.
+ * 수집이 멈췄거나 살펴볼 상품이 있으면 빨간 칸을 더하고, 3일 연속 거절로 중지됐으면 푸는 버튼을 둔다.
+ */
+export function CollectionFacts({ collection, now, resume }: Props) {
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const attention =
+    collection === null ? null : formatAttention(collection.stale_count, collection.failed_count);
+
+  const handleResume = async () => {
+    const resumed = await resume.run();
+    if (resumed) {
+      // 풀리면 버튼이 사라진다. 초점을 잃었으면 구역 제목으로 옮긴다.
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (active === null || active === document.body) {
+          titleRef.current?.focus();
+        }
+      });
+    }
+  };
 
   return (
     <section className="stats-section" aria-labelledby={TITLE_ID}>
-      <h2 id={TITLE_ID} className="stats-section__title">
+      <h2 ref={titleRef} id={TITLE_ID} className="stats-section__title" tabIndex={-1}>
         수집
       </h2>
       <dl className="facts">
@@ -51,13 +61,48 @@ export function CollectionFacts({ collection, now }: Props) {
             ? pending
             : `${collection.requests_today}/${collection.daily_limit}`}
         </Fact>
-        <Fact label="마지막 수집">{lastFetched}</Fact>
-        {collection?.paused_today === true && (
-          <Fact label="오늘 수집" alert>
+        <Fact label="마지막 수집">
+          {collection === null ? (
+            pending
+          ) : (
+            <FetchedTime iso={collection.last_fetched_at} now={now} fallback="없음" />
+          )}
+        </Fact>
+        {/* 3일 연속 거절로 걸린 중지가 오늘의 중지보다 먼저다. */}
+        {collection?.halted === true ? (
+          <Fact label="수집" alert>
             중지
+          </Fact>
+        ) : (
+          collection?.paused_today === true && (
+            <Fact label="오늘 수집" alert>
+              중지
+            </Fact>
+          )
+        )}
+        {attention !== null && (
+          <Fact label="확인 필요" alert>
+            {attention}
           </Fact>
         )}
       </dl>
+      {collection?.halted === true && (
+        <div className="resume">
+          <button
+            className="button-dark"
+            type="button"
+            disabled={resume.busy}
+            onClick={handleResume}
+          >
+            {resume.busy ? '켜는 중' : '다시 켜기'}
+          </button>
+          {resume.error !== null && (
+            <p className="resume__error" role="alert">
+              {resume.error}
+            </p>
+          )}
+        </div>
+      )}
     </section>
   );
 }

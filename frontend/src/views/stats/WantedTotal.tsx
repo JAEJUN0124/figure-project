@@ -1,6 +1,7 @@
 import { STATUS_LABELS } from '../../models/labels';
 import type { Stats } from '../../models/types';
 import { formatAmount } from '../common/format';
+import { PriceChange } from '../common/PriceChange';
 
 interface Props {
   /** 아직 모르면 null. */
@@ -13,7 +14,7 @@ const LABEL_ID = 'wanted-total-label';
 
 /**
  * 상단 띠의 `살 것`: 위시리스트와 예약 상품의 현재가를 더한 값과 상태별 내역.
- * 품절인 상품도 마지막으로 수집한 가격으로 들어간다.
+ * 품절인 상품도 마지막으로 수집한 가격으로 들어간다. 합계 옆에는 등록 때 대비 변동을 적는다.
  */
 export function WantedTotal({ stats, loading }: Props) {
   let amount;
@@ -35,7 +36,15 @@ export function WantedTotal({ stats, loading }: Props) {
       <h2 id={LABEL_ID} className="hero__label">
         살 것
       </h2>
-      {amount}
+      <div className="hero__figure">
+        {amount}
+        {stats !== null && stats.wanted.change !== 0 && (
+          <p className="hero__change">
+            <span className="hero__change-label">등록 때보다</span>
+            <PriceChange change={stats.wanted.change} />
+          </p>
+        )}
+      </div>
       {stats !== null && (
         <dl className="hero__parts">
           <div className="hero__part">

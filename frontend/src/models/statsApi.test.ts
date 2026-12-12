@@ -2,19 +2,44 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './apiError';
 import { fetchStats } from './statsApi';
 
+const ITEM = {
+  id: 1,
+  product_no: 26813,
+  name: '[예약판매] 상품명',
+  image_url: null,
+  shop_url: 'https://maniahouse.co.kr/product/detail.html?product_no=26813',
+  status: 'wishlist',
+  tracking: true,
+  price: 32900,
+  sold_out: false,
+  first_price: 34900,
+  lowest_price: 32900,
+  data_status: 'ok',
+  purchase_price: null,
+  purchase_date: null,
+  last_fetched_at: '2026-11-30T04:00:12Z',
+  created_at: '2026-11-29T11:20:00Z',
+};
+
+// 단계 2의 응답. 보유는 수만 있고 월별 지출(spending)은 아직 없다.
 const STATS = {
   wanted: {
     amount: 1498900,
+    change: 19000,
     wishlist: { count: 3, amount: 600900 },
     reserved: { count: 2, amount: 898000 },
   },
   owned: { count: 1 },
+  changed_items: [ITEM, { ...ITEM, id: 2, status: 'reserved', price: 499000, sold_out: true }],
   collection: {
     tracked_count: 5,
     tracked_limit: 50,
     requests_today: 5,
     daily_limit: 100,
     paused_today: false,
+    halted: false,
+    stale_count: 1,
+    failed_count: 1,
     last_fetched_at: '2026-12-01T03:00:00Z',
   },
 };
@@ -71,13 +96,53 @@ describe('fetchStats', () => {
     expect(await fetchStats()).toEqual(STATS);
   });
 
+  it('뒤 단계에서 더해질 값이 들어 있어도 읽는다', async () => {
+    stubJson({
+      ...STATS,
+      owned: { count: 7, amount: 2184000, this_year_amount: 1839000 },
+      spending: [{ year: 2026, amount: 1839000, count: 6, months: [0, 0, 189000] }],
+    });
+
+    expect(await fetchStats()).toEqual({ ...STATS, owned: { count: 7 } });
+  });
+
+  it('가격이 내려 변동이 음수이고 바뀐 상품이 없는 응답도 읽는다', async () => {
+    stubJson({ ...STATS, wanted: { ...STATS.wanted, change: -2000 }, changed_items: [] });
+
+    const stats = await fetchStats();
+
+    expect(stats.wanted.change).toBe(-2000);
+    expect(stats.changed_items).toEqual([]);
+  });
+
+  it('수집이 중지된 상태를 읽는다', async () => {
+    stubJson({
+      ...STATS,
+      collection: { ...STATS.collection, halted: true, stale_count: 0, failed_count: 0 },
+    });
+
+    const { collection } = await fetchStats();
+
+    expect(collection.halted).toBe(true);
+    expect(collection.stale_count).toBe(0);
+    expect(collection.failed_count).toBe(0);
+  });
+
   it.each([
     ['빈 객체', {}],
     ['살 것이 빠짐', { ...STATS, wanted: undefined }],
     ['합계가 글자', { ...STATS, wanted: { ...STATS.wanted, amount: '1498900' } }],
+    ['변동이 빠짐', { ...STATS, wanted: { ...STATS.wanted, change: undefined } }],
+    ['변동이 글자', { ...STATS, wanted: { ...STATS.wanted, change: '+19000' } }],
+    ['바뀐 상품이 빠짐', { ...STATS, changed_items: undefined }],
+    ['바뀐 상품이 배열이 아님', { ...STATS, changed_items: {} }],
+    ['바뀐 상품의 모양이 다름', { ...STATS, changed_items: [{ ...ITEM, data_status: undefined }] }],
     ['상태별 값이 빠짐', { ...STATS, wanted: { ...STATS.wanted, reserved: null } }],
     ['보유 수가 빠짐', { ...STATS, owned: {} }],
     ['중지 여부가 숫자', { ...STATS, collection: { ...STATS.collection, paused_today: 0 } }],
+    ['수집 중지가 빠짐', { ...STATS, collection: { ...STATS.collection, halted: undefined } }],
+    ['지연 수가 빠짐', { ...STATS, collection: { ...STATS.collection, stale_count: undefined } }],
+    ['실패 수가 글자', { ...STATS, collection: { ...STATS.collection, failed_count: '1' } }],
     ['수집 시각이 숫자', { ...STATS, collection: { ...STATS.collection, last_fetched_at: 0 } }],
   ])('모양이 다른 응답은 읽지 못한 응답으로 본다: %s', async (_name, body) => {
     stubJson(body);

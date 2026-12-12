@@ -185,6 +185,16 @@ button:disabled {
   color: var(--ink);
 }
 
+/* 검은 띠 위에서는 밝은 회색으로 그리고, 올리면 흰색이 된다. */
+.band .icon-button {
+  color: var(--on-black-muted);
+}
+
+.band .icon-button:hover,
+.band .icon-button--strong {
+  color: var(--white);
+}
+
 /* --- 글자로만 된 고르기 줄 (상태, 기간, 연도) --- */
 
 .text-filters {
@@ -361,6 +371,133 @@ button:disabled {
   object-fit: cover;
 }
 
+/* --- 상품명과 그 옆의 아이콘 버튼 (목록의 줄, 상세 화면의 상단 띠) --- */
+
+.name {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* 긴 이름은 두 줄까지만 보여 준다. 전체 이름은 마우스를 올리면 뜬다. */
+.name__text {
+  display: -webkit-box;
+  min-width: 0;
+  margin-right: 6px;
+  overflow: hidden;
+  font-size: var(--text-lg);
+  font-weight: 500;
+  line-height: 1.5rem;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+/* 누르는 자리(44px)가 줄 높이(24px)를 늘리지 않게 위아래로 겹친다. */
+.name .icon-button {
+  margin: -10px 0;
+}
+
+.name .icon-button + .icon-button {
+  margin-left: -12px;
+}
+
+.name--editing {
+  align-items: center;
+}
+
+.name__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 40px;
+  margin: -8px 4px -8px -14px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--fill);
+  font-size: var(--text-lg);
+  font-weight: 500;
+}
+
+/* --- 상세 화면으로 가는 상품명 링크: 글자 모양은 그대로 두고, 올리면 밑줄이 생긴다 --- */
+
+.item-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.item-link:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+/* --- 현재가 (목록의 줄, 통계의 가격 변동) --- */
+
+.price {
+  font-size: var(--text-xl);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.price__unit {
+  margin-left: 3px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 400;
+}
+
+.price--soldout,
+.price--soldout .price__unit,
+.price--none {
+  color: var(--muted);
+}
+
+.price--none {
+  font-weight: 400;
+}
+
+.price__soldout {
+  margin-right: 10px;
+  color: var(--red);
+  font-size: var(--text-xs);
+  font-weight: 400;
+}
+
+/* --- 등록 때 대비 변동: 오르면 빨강, 내리면 초록. 글자 크기는 놓이는 자리가 정한다 --- */
+
+.change {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.change--up {
+  color: var(--red);
+}
+
+.change--down {
+  color: var(--green);
+}
+
+.band .change--up {
+  color: var(--red-on-black);
+}
+
+.band .change--down {
+  color: var(--green-on-black);
+}
+
+.change__mark {
+  flex: none;
+  fill: currentColor;
+}
+
 /* --- 흰 바탕의 주 버튼 --- */
 
 .button-dark {
@@ -376,6 +513,11 @@ button:disabled {
 
 .button-dark:hover {
   background: var(--on-black-fill-strong);
+}
+
+.button-dark:disabled {
+  background: var(--fill-strong);
+  color: var(--muted);
 }
 
 @media (prefers-reduced-motion: no-preference) {

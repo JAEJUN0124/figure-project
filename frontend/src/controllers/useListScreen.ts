@@ -1,9 +1,14 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CollectorStatus, Item } from '../models/types';
 import { useCollectorStatus } from './useCollectorStatus';
 import { useItemList, type ItemListController } from './useItemList';
 import { useNow } from './useNow';
 import { useRegistration, type Registration } from './useRegistration';
+
+interface Options {
+  /** 목록이 지금 보이는 화면인지. 다른 화면을 보는 동안에도 목록은 남아 있다. */
+  shown: boolean;
+}
 
 export interface ListScreen {
   /** 오늘 샵에 보낸 요청 수. 아직 모르면 null. */
@@ -19,12 +24,12 @@ export interface ListScreen {
 }
 
 /** 목록 화면의 컨트롤러. 화면(뷰)은 이 훅이 주는 값과 동작만 쓴다. */
-export function useListScreen(): ListScreen {
+export function useListScreen({ shown }: Options): ListScreen {
   const [notice, setNotice] = useState('');
   const { collector, refresh: refreshCollector } = useCollectorStatus();
 
   const list = useItemList({ announce: setNotice });
-  const { addItem, reload: reloadList } = list;
+  const { addItem, reload: reloadList, refresh: refreshList } = list;
 
   const handleRegistered = useCallback(
     (item: Item) => {
@@ -45,6 +50,30 @@ export function useListScreen(): ListScreen {
     reloadList();
     refreshCollector();
   }, [reloadList, refreshCollector]);
+
+  // 다른 화면에서 돌아왔을 때와 창으로 돌아왔을 때 조용히 다시 읽는다. 상세 화면에서 바꾼 값,
+  // 통계 화면에서 푼 수집 중지, 하루 1회 수집으로 바뀐 가격이 이때 들어온다.
+  const opening = useRef(true);
+  useEffect(() => {
+    const justOpened = opening.current;
+    opening.current = false;
+    if (!shown) {
+      return;
+    }
+    // 화면을 처음 열 때는 목록과 요청 수를 이미 읽고 있다.
+    if (!justOpened) {
+      refreshList();
+      refreshCollector();
+    }
+    // 요청 수는 창으로 돌아올 때 스스로 다시 읽는다 (useCollectorStatus).
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        refreshList();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, [shown, refreshList, refreshCollector]);
 
   const now = useNow();
 

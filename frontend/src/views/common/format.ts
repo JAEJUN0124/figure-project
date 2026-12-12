@@ -31,6 +31,33 @@ export function formatResultCount(total: number | null, shown: number): string {
   return `${formatAmount(shown)}개`;
 }
 
+/**
+ * 등록 때 대비 변동을 적을 조각으로 나눈다: 방향과 크기(`12,000`).
+ * 변동이 없거나 모르면 적지 않는다(null).
+ */
+export function describeChange(
+  change: number | null,
+): { direction: 'up' | 'down'; amount: string } | null {
+  if (change === null || change === 0) {
+    return null;
+  }
+  return { direction: change > 0 ? 'up' : 'down', amount: formatAmount(Math.abs(change)) };
+}
+
+/**
+ * 수집 구역의 `확인 필요`: `지연 1 · 실패 1`. 없는 쪽은 적지 않고, 둘 다 없으면 null.
+ */
+export function formatAttention(staleCount: number, failedCount: number): string | null {
+  const parts: string[] = [];
+  if (staleCount > 0) {
+    parts.push(`지연 ${formatAmount(staleCount)}`);
+  }
+  if (failedCount > 0) {
+    parts.push(`실패 ${formatAmount(failedCount)}`);
+  }
+  return parts.length === 0 ? null : parts.join(' · ');
+}
+
 function parseTime(iso: string): number | null {
   const time = Date.parse(iso);
   return Number.isNaN(time) ? null : time;
@@ -84,4 +111,14 @@ export function formatRelativeTime(iso: string, now: number): string | null {
 export function formatExactTime(iso: string): string | null {
   const time = parseTime(iso);
   return time === null ? null : exactTimeFormat.format(time);
+}
+
+/** 그래프 가로축의 날짜: `10.02`. */
+export function formatMonthDay(month: number, day: number): string {
+  return `${pad(month)}.${pad(day)}`;
+}
+
+/** 화면 읽기 프로그램에 읽어 줄 날짜: `2026년 10월 2일`. */
+export function formatLongDate(year: number, month: number, day: number): string {
+  return `${year}년 ${month}월 ${day}일`;
 }
