@@ -8,6 +8,7 @@ import {
   formatMonthDay,
   formatRelativeTime,
   formatResultCount,
+  formatSpendingSummary,
 } from './format';
 
 describe('formatAmount', () => {
@@ -140,5 +141,20 @@ describe('formatMonthDay', () => {
 describe('formatLongDate', () => {
   it('읽어 줄 수 있게 연월일을 풀어 적는다', () => {
     expect(formatLongDate(2026, 10, 2)).toBe('2026년 10월 2일');
+  });
+});
+
+describe('formatSpendingSummary', () => {
+  it('구매가 있는 달만 1월부터 차례로 적는다', () => {
+    const months = [0, 0, 189000, 0, 0, 248000, 0, 0, 399000, 259000, 744000, 0];
+    expect(formatSpendingSummary(2026, months)).toBe(
+      '2026년 월별 구매금액. 3월 189,000원, 6월 248,000원, 9월 399,000원, 10월 259,000원, 11월 744,000원',
+    );
+  });
+
+  it('구매가 없는 해는 없다고 적는다', () => {
+    expect(formatSpendingSummary(2025, new Array<number>(12).fill(0))).toBe(
+      '2025년 월별 구매금액. 구매 없음',
+    );
   });
 });

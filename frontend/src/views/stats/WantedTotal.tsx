@@ -15,6 +15,7 @@ const LABEL_ID = 'wanted-total-label';
 /**
  * 상단 띠의 `살 것`: 위시리스트와 예약 상품의 현재가를 더한 값과 상태별 내역.
  * 품절인 상품도 마지막으로 수집한 가격으로 들어간다. 합계 옆에는 등록 때 대비 변동을 적는다.
+ * 좁은 화면에서는 큰 숫자를 이것 하나만 두므로, `산 것`을 내역의 셋째 칸으로 함께 적는다.
  */
 export function WantedTotal({ stats, loading }: Props) {
   let amount;
@@ -59,9 +60,10 @@ export function WantedTotal({ stats, loading }: Props) {
             </dt>
             <dd>{formatAmount(stats.wanted.reserved.amount)}</dd>
           </div>
-          <div className="hero__part">
-            <dt>{STATUS_LABELS.owned}</dt>
-            <dd>{stats.owned.count}개</dd>
+          {/* 좁은 화면에서만 보인다. 넓은 화면에서는 옆에 놓인 `산 것`이 같은 값을 크게 보여 준다. */}
+          <div className="hero__part hero__part--owned">
+            <dt>산 것 {stats.owned.count}개</dt>
+            <dd>{formatAmount(stats.owned.amount)}</dd>
           </div>
         </dl>
       )}

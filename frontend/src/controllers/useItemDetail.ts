@@ -3,6 +3,7 @@ import { ApiError, toErrorMessage } from '../models/apiError';
 import { fetchItemDetail, updateItem } from '../models/itemsApi';
 import { STATUS_LABELS } from '../models/labels';
 import type { ChartPeriod } from '../models/priceChart';
+import { localDateString, parsePurchaseInput, type PurchaseInput } from '../models/purchase';
 import {
   NAME_MAX_LENGTH,
   type Item,
@@ -19,8 +20,11 @@ export type DetailLoad =
   | { phase: 'missing' }
   | { phase: 'ready'; detail: ItemDetail };
 
-/** 실패 이유를 보여 줄 자리. 이름은 상단 띠의 상품명 아래, 나머지는 본문의 상태·추적 줄 아래다. */
-export type DetailErrorPlace = 'name' | 'controls';
+/**
+ * 실패 이유를 보여 줄 자리. 이름은 상단 띠의 상품명 아래, 상태와 추적은 본문 첫 줄 아래,
+ * 구매 기록은 그 입력칸 아래다.
+ */
+export type DetailErrorPlace = 'name' | 'controls' | 'purchase';
 
 export interface DetailError {
   place: DetailErrorPlace;
@@ -44,11 +48,13 @@ export interface DetailScreen {
   rename: (name: string) => Promise<boolean>;
   changeStatus: (status: ItemStatus) => Promise<boolean>;
   setTracking: (tracking: boolean) => Promise<boolean>;
+  /** 구매금액과 구매일을 저장한다. 구매금액을 비웠으면 기록을 지운다. 성공하면 true. */
+  savePurchase: (input: PurchaseInput) => Promise<boolean>;
   clearError: () => void;
 }
 
 /**
- * 상세 화면의 컨트롤러: 상품 하나와 가격 기록을 읽고, 이름·상태·추적을 고친다.
+ * 상세 화면의 컨트롤러: 상품 하나와 가격 기록을 읽고, 이름·상태·추적·구매 기록을 고친다.
  * 값은 화면을 열 때와 창으로 돌아올 때 읽는다.
  */
 export function useItemDetail(itemId: number): DetailScreen {
@@ -189,6 +195,23 @@ export function useItemDetail(itemId: number): DetailScreen {
     [patch],
   );
 
+  const savePurchase = useCallback(
+    async (input: PurchaseInput): Promise<boolean> => {
+      // 서버와 같은 규칙으로 먼저 본다. 저장할 수 있는지는 서버가 정한다.
+      const parsed = parsePurchaseInput(input, localDateString(Date.now()));
+      if (!parsed.ok) {
+        setError({ place: 'purchase', message: parsed.message });
+        return false;
+      }
+      return patch('purchase', parsed.patch, (updated) =>
+        updated.purchase_price === null && updated.purchase_date === null
+          ? '구매 기록을 지웠습니다.'
+          : '구매 기록을 저장했습니다.',
+      );
+    },
+    [patch],
+  );
+
   const now = useNow();
 
   return {
@@ -203,6 +226,7 @@ export function useItemDetail(itemId: number): DetailScreen {
     rename,
     changeStatus,
     setTracking,
+    savePurchase,
     clearError,
   };
 }

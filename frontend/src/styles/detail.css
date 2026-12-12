@@ -1,4 +1,4 @@
-/* 상세 화면: 상단 띠의 상품과 현재가, 본문의 기간·상태·추적 줄과 가격 그래프. */
+/* 상세 화면: 상단 띠의 상품과 현재가, 본문의 기간·상태·추적 줄, 가격 그래프, 구매 기록. */
 
 /* --- 상단 띠: 이미지 옆에 상품명, 현재가, 등록 때·최저·수집 --- */
 
@@ -230,6 +230,57 @@
   fill: var(--ink);
   font-size: 12px;
   font-weight: 500;
+}
+
+/* --- 구매 기록: 구매금액과 구매일 입력칸, 저장 버튼. 상태가 보유일 때만 놓인다 --- */
+
+.purchase {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 600px;
+}
+
+/* 버튼은 입력칸의 아래 끝에 맞춘다. 자리가 모자라면 입력칸과 버튼이 차례로 아래로 내려간다. */
+.purchase__fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 16px 12px;
+}
+
+.purchase__field {
+  flex: 1 1 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.purchase__label {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.purchase__input {
+  width: 100%;
+  min-width: 0;
+  height: 52px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--fill);
+  font-size: var(--text-lg);
+  font-variant-numeric: tabular-nums;
+}
+
+.purchase__input:focus-visible {
+  outline-offset: 3px;
+}
+
+.purchase__error {
+  color: var(--red);
+  font-size: var(--text-xs);
 }
 
 /* --- 불러오는 중: 첫 줄과 그래프의 선이 놓일 자리에 회색 표시 --- */

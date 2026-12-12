@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './apiError';
-import { fetchItemDetail, fetchItemList, parseItem } from './itemsApi';
+import { fetchItemDetail, fetchItemList, parseItem, updateItem } from './itemsApi';
 
 const ITEM = {
   id: 1,
@@ -205,5 +205,33 @@ describe('fetchItemDetail', () => {
 
     expect(error.code).toBe('item_not_found');
     expect(error.status).toBe(404);
+  });
+});
+
+describe('updateItem', () => {
+  it('구매 기록은 구매금액과 구매일을 함께 보낸다', async () => {
+    const saved = { ...ITEM, status: 'owned', purchase_price: 330000, purchase_date: '2026-11-03' };
+    const fetchMock = stubFetch(async () => jsonResponse(200, saved));
+
+    const item = await updateItem(1, { purchase_price: 330000, purchase_date: '2026-11-03' });
+
+    const [path, init] = fetchMock.mock.calls[0] ?? [];
+    expect(path).toBe('/api/items/1');
+    expect(init?.method).toBe('PATCH');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      purchase_price: 330000,
+      purchase_date: '2026-11-03',
+    });
+    expect(item.purchase_price).toBe(330000);
+    expect(item.purchase_date).toBe('2026-11-03');
+  });
+
+  it('기록을 지울 때는 둘 다 null로 보낸다', async () => {
+    const fetchMock = stubFetch(async () => jsonResponse(200, ITEM));
+
+    await updateItem(1, { purchase_price: null, purchase_date: null });
+
+    const [, init] = fetchMock.mock.calls[0] ?? [];
+    expect(init?.body).toBe(JSON.stringify({ purchase_price: null, purchase_date: null }));
   });
 });

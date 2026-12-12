@@ -1,7 +1,7 @@
 import { isRecord, requestJson } from './apiClient';
 import { ApiError } from './apiError';
 import { parseItem } from './itemsApi';
-import type { Stats, StatusTotal } from './types';
+import type { Stats, StatusTotal, YearSpending } from './types';
 
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isBoolean = (v: unknown): v is boolean => typeof v === 'boolean';
@@ -9,6 +9,27 @@ const isBoolean = (v: unknown): v is boolean => typeof v === 'boolean';
 function parseTotal(value: unknown): StatusTotal {
   if (isRecord(value) && isNumber(value.count) && isNumber(value.amount)) {
     return { count: value.count, amount: value.amount };
+  }
+  throw ApiError.client('bad_response');
+}
+
+/** 한 해의 지출. 월별 값은 1월부터 12월까지 꼭 12개여야 한다. */
+function parseYearSpending(value: unknown): YearSpending {
+  if (
+    isRecord(value) &&
+    isNumber(value.year) &&
+    isNumber(value.amount) &&
+    isNumber(value.count) &&
+    Array.isArray(value.months) &&
+    value.months.length === 12 &&
+    value.months.every(isNumber)
+  ) {
+    return {
+      year: value.year,
+      amount: value.amount,
+      count: value.count,
+      months: [...value.months],
+    };
   }
   throw ApiError.client('bad_response');
 }
@@ -21,6 +42,7 @@ export async function fetchStats(): Promise<Stats> {
     isRecord(body.wanted) &&
     isRecord(body.owned) &&
     Array.isArray(body.changed_items) &&
+    Array.isArray(body.spending) &&
     isRecord(body.collection)
   ) {
     const { wanted, owned, collection } = body;
@@ -28,6 +50,8 @@ export async function fetchStats(): Promise<Stats> {
       isNumber(wanted.amount) &&
       isNumber(wanted.change) &&
       isNumber(owned.count) &&
+      isNumber(owned.amount) &&
+      isNumber(owned.this_year_amount) &&
       isNumber(collection.tracked_count) &&
       isNumber(collection.tracked_limit) &&
       isNumber(collection.requests_today) &&
@@ -45,8 +69,13 @@ export async function fetchStats(): Promise<Stats> {
           wishlist: parseTotal(wanted.wishlist),
           reserved: parseTotal(wanted.reserved),
         },
-        owned: { count: owned.count },
+        owned: {
+          count: owned.count,
+          amount: owned.amount,
+          this_year_amount: owned.this_year_amount,
+        },
         changed_items: body.changed_items.map(parseItem),
+        spending: body.spending.map(parseYearSpending),
         collection: {
           tracked_count: collection.tracked_count,
           tracked_limit: collection.tracked_limit,

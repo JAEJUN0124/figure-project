@@ -21,7 +21,13 @@ const ITEM = {
   created_at: '2026-11-29T11:20:00Z',
 };
 
-// 단계 2의 응답. 보유는 수만 있고 월별 지출(spending)은 아직 없다.
+const YEAR_2026 = {
+  year: 2026,
+  amount: 1839000,
+  count: 6,
+  months: [0, 0, 189000, 0, 0, 248000, 0, 0, 399000, 259000, 744000, 0],
+};
+
 const STATS = {
   wanted: {
     amount: 1498900,
@@ -29,8 +35,12 @@ const STATS = {
     wishlist: { count: 3, amount: 600900 },
     reserved: { count: 2, amount: 898000 },
   },
-  owned: { count: 1 },
+  owned: { count: 7, amount: 2184000, this_year_amount: 1839000 },
   changed_items: [ITEM, { ...ITEM, id: 2, status: 'reserved', price: 499000, sold_out: true }],
+  spending: [
+    YEAR_2026,
+    { year: 2025, amount: 345000, count: 1, months: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 345000] },
+  ],
   collection: {
     tracked_count: 5,
     tracked_limit: 50,
@@ -91,19 +101,43 @@ describe('fetchStats', () => {
   });
 
   it('응답에 없는 값은 버린다', async () => {
-    stubJson({ ...STATS, extra: 1, owned: { count: 1, amount: 999 } });
+    stubJson({
+      ...STATS,
+      extra: 1,
+      owned: { ...STATS.owned, last_year_amount: 345000 },
+      spending: STATS.spending.map((entry) => ({ ...entry, items: [1, 2] })),
+    });
 
     expect(await fetchStats()).toEqual(STATS);
   });
 
-  it('뒤 단계에서 더해질 값이 들어 있어도 읽는다', async () => {
-    stubJson({
-      ...STATS,
-      owned: { count: 7, amount: 2184000, this_year_amount: 1839000 },
-      spending: [{ year: 2026, amount: 1839000, count: 6, months: [0, 0, 189000] }],
-    });
+  it('산 것의 합계와 올해 구매금액을 읽는다', async () => {
+    stubJson(STATS);
 
-    expect(await fetchStats()).toEqual({ ...STATS, owned: { count: 7 } });
+    expect((await fetchStats()).owned).toEqual({
+      count: 7,
+      amount: 2184000,
+      this_year_amount: 1839000,
+    });
+  });
+
+  it('연도별 지출을 최근 해부터 받은 순서대로 읽는다', async () => {
+    stubJson(STATS);
+
+    const { spending } = await fetchStats();
+
+    expect(spending.map((entry) => entry.year)).toEqual([2026, 2025]);
+    expect(spending[0]).toEqual(YEAR_2026);
+    expect(spending[1]?.months).toHaveLength(12);
+  });
+
+  it('구매 기록이 하나도 없는 응답도 읽는다', async () => {
+    stubJson({ ...STATS, owned: { count: 2, amount: 0, this_year_amount: 0 }, spending: [] });
+
+    const stats = await fetchStats();
+
+    expect(stats.owned).toEqual({ count: 2, amount: 0, this_year_amount: 0 });
+    expect(stats.spending).toEqual([]);
   });
 
   it('가격이 내려 변동이 음수이고 바뀐 상품이 없는 응답도 읽는다', async () => {
@@ -138,7 +172,28 @@ describe('fetchStats', () => {
     ['바뀐 상품이 배열이 아님', { ...STATS, changed_items: {} }],
     ['바뀐 상품의 모양이 다름', { ...STATS, changed_items: [{ ...ITEM, data_status: undefined }] }],
     ['상태별 값이 빠짐', { ...STATS, wanted: { ...STATS.wanted, reserved: null } }],
-    ['보유 수가 빠짐', { ...STATS, owned: {} }],
+    ['보유 수가 빠짐', { ...STATS, owned: { ...STATS.owned, count: undefined } }],
+    // 단계 3부터는 산 것의 금액과 연도별 지출이 꼭 있어야 한다.
+    ['단계 2의 보유(수만 있음)', { ...STATS, owned: { count: 7 } }],
+    ['산 것의 합계가 빠짐', { ...STATS, owned: { ...STATS.owned, amount: undefined } }],
+    ['올해 구매금액이 빠짐', { ...STATS, owned: { ...STATS.owned, this_year_amount: undefined } }],
+    ['올해 구매금액이 글자', { ...STATS, owned: { ...STATS.owned, this_year_amount: '1839000' } }],
+    ['연도별 지출이 빠짐', { ...STATS, spending: undefined }],
+    ['연도별 지출이 배열이 아님', { ...STATS, spending: { 2026: YEAR_2026 } }],
+    ['지출의 연도가 글자', { ...STATS, spending: [{ ...YEAR_2026, year: '2026' }] }],
+    ['지출의 합계가 빠짐', { ...STATS, spending: [{ ...YEAR_2026, amount: undefined }] }],
+    ['지출의 개수가 빠짐', { ...STATS, spending: [{ ...YEAR_2026, count: undefined }] }],
+    ['월별 값이 빠짐', { ...STATS, spending: [{ ...YEAR_2026, months: undefined }] }],
+    ['월별 값이 11개', { ...STATS, spending: [{ ...YEAR_2026, months: YEAR_2026.months.slice(1) }] }],
+    ['월별 값이 13개', { ...STATS, spending: [{ ...YEAR_2026, months: [...YEAR_2026.months, 0] }] }],
+    [
+      '월별 값에 글자가 섞임',
+      { ...STATS, spending: [{ ...YEAR_2026, months: YEAR_2026.months.map(String) }] },
+    ],
+    [
+      '월별 값에 null이 섞임',
+      { ...STATS, spending: [{ ...YEAR_2026, months: [null, ...YEAR_2026.months.slice(1)] }] },
+    ],
     ['중지 여부가 숫자', { ...STATS, collection: { ...STATS.collection, paused_today: 0 } }],
     ['수집 중지가 빠짐', { ...STATS, collection: { ...STATS.collection, halted: undefined } }],
     ['지연 수가 빠짐', { ...STATS, collection: { ...STATS.collection, stale_count: undefined } }],

@@ -3,7 +3,7 @@ import { toErrorMessage } from '../models/apiError';
 import { resumeCollector } from '../models/collectorApi';
 import { countChanges, matchesChangeFilter, type ChangeFilter } from '../models/priceChange';
 import { fetchStats } from '../models/statsApi';
-import type { Item, Stats } from '../models/types';
+import type { Item, Stats, YearSpending } from '../models/types';
 import { useNow } from './useNow';
 
 export type StatsLoad =
@@ -23,6 +23,15 @@ export interface PriceChangeList {
   setFilter: (filter: ChangeFilter) => void;
 }
 
+/** 월별 지출 구역: 구매 기록이 있는 해와, 고른 해의 지출. */
+export interface SpendingByYear {
+  /** 고를 수 있는 해. 최근 해가 앞에 온다. 아직 모르면 null. */
+  years: number[] | null;
+  /** 고른 해의 지출. 처음에는 가장 최근 해다. 구매 기록이 하나도 없으면 null. */
+  selected: YearSpending | null;
+  selectYear: (year: number) => void;
+}
+
 /** 3일 연속 거절로 걸린 수집 중지를 푸는 동작. */
 export interface CollectorResume {
   /** 서버 응답을 기다리는 중. */
@@ -36,6 +45,7 @@ export interface CollectorResume {
 export interface StatsScreen {
   load: StatsLoad;
   changes: PriceChangeList;
+  spending: SpendingByYear;
   resume: CollectorResume;
   /** 방금 끝난 동작의 결과. 화면 읽기 프로그램에 알리는 데 쓴다. */
   notice: string;
@@ -51,6 +61,8 @@ const NO_ITEMS: Item[] = [];
 export function useStatsScreen(): StatsScreen {
   const [load, setLoad] = useState<StatsLoad>({ phase: 'loading' });
   const [filter, setFilter] = useState<ChangeFilter>('all');
+  // 고른 해. 고르기 전에는 null이고, 그때는 가장 최근 해를 보여 준다.
+  const [year, selectYear] = useState<number | null>(null);
   const [resuming, setResuming] = useState(false);
   const [resumeError, setResumeError] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
@@ -155,6 +167,20 @@ export function useStatsScreen(): StatsScreen {
     };
   }, [changedItems, filter]);
 
+  const yearly = load.phase === 'ready' ? load.stats.spending : null;
+
+  const spending = useMemo<SpendingByYear>(() => {
+    if (yearly === null) {
+      return { years: null, selected: null, selectYear };
+    }
+    return {
+      years: yearly.map((entry) => entry.year),
+      // 고른 해의 기록이 다시 읽은 뒤에 없어졌으면 가장 최근 해로 돌아간다.
+      selected: yearly.find((entry) => entry.year === year) ?? yearly[0] ?? null,
+      selectYear,
+    };
+  }, [yearly, year]);
+
   const resume = useMemo<CollectorResume>(
     () => ({ busy: resuming, error: resumeError, run: runResume }),
     [resuming, resumeError, runResume],
@@ -162,5 +188,5 @@ export function useStatsScreen(): StatsScreen {
 
   const now = useNow();
 
-  return { load, changes, resume, notice, now, reload };
+  return { load, changes, spending, resume, notice, now, reload };
 }

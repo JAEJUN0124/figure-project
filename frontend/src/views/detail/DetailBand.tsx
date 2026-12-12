@@ -43,10 +43,12 @@ function CurrentPrice({ item }: { item: Item }) {
 
 /**
  * 상세 화면의 상단 띠: 상품 이미지, 상품명과 이름 수정·샵 링크, 현재가와 등록 때 대비 변동,
- * 그 아래에 등록 때의 가격, 최저가, 마지막 수집 시각.
+ * 그 아래에 등록 때의 가격, 최저가, 마지막 수집 시각. 보유 상품은 적어 둔 구매금액도 보여 준다.
  */
 export function DetailBand({ item, nameId, now, saving, error, onRename, onDismissError }: Props) {
   const dataAlert = DATA_STATUS_LABELS[item.data_status];
+  // 구매 기록은 상태가 보유일 때만 적고 고칠 수 있다. 다른 상태로 옮긴 상품의 기록은 보여 주지 않는다.
+  const purchasePrice = item.status === 'owned' ? item.purchase_price : null;
 
   return (
     <section
@@ -88,6 +90,12 @@ export function DetailBand({ item, nameId, now, saving, error, onRename, onDismi
             <div className="detail__fact">
               <dt>최저</dt>
               <dd>{formatAmount(item.lowest_price)}</dd>
+            </div>
+          )}
+          {purchasePrice !== null && (
+            <div className="detail__fact">
+              <dt>구매</dt>
+              <dd>{formatAmount(purchasePrice)}</dd>
             </div>
           )}
           <div className="detail__fact">

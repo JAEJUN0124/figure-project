@@ -46,6 +46,9 @@ export interface ItemPatch {
   name?: string;
   status?: ItemStatus;
   tracking?: boolean;
+  /** 구매금액과 구매일. null을 보내면 지운다. */
+  purchase_price?: number | null;
+  purchase_date?: string | null;
 }
 
 /** 가격 기록 하나. 수집에 성공한 시점의 값이다. */
@@ -76,6 +79,16 @@ export interface StatusTotal {
   amount: number;
 }
 
+/** 한 해의 지출. 보유 상품 가운데 구매금액과 구매일을 모두 적은 것만 센다. */
+export interface YearSpending {
+  year: number;
+  /** 그 해의 구매금액 합과 구매한 상품 수. */
+  amount: number;
+  count: number;
+  /** 1월부터 12월까지의 구매금액 12개. */
+  months: number[];
+}
+
 /** GET /api/stats의 응답. 등록한 상품을 합친 값과 수집 현황. */
 export interface Stats {
   /** 살 것: 위시리스트와 예약. */
@@ -86,12 +99,18 @@ export interface Stats {
     wishlist: StatusTotal;
     reserved: StatusTotal;
   };
-  /** 산 것: 보유. */
+  /** 산 것: 보유. 구매금액을 적지 않은 상품은 개수에만 든다. */
   owned: {
     count: number;
+    /** 구매금액의 합. */
+    amount: number;
+    /** 그 가운데 구매일이 올해인 것의 합. */
+    this_year_amount: number;
   };
   /** 위시리스트와 예약 상품 가운데 가격이 등록 때와 다르거나 품절인 것. 최근에 등록한 상품이 앞에 온다. */
   changed_items: Item[];
+  /** 연도별 지출. 구매가 있는 해만 들어 있고 최근 해가 앞에 온다. */
+  spending: YearSpending[];
   collection: {
     tracked_count: number;
     tracked_limit: number;

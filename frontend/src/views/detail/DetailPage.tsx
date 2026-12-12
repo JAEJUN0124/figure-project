@@ -2,12 +2,14 @@ import { useEffect } from 'react';
 import { useItemDetail } from '../../controllers/useItemDetail';
 import { documentTitle, STATUS_OPTIONS } from '../../models/labels';
 import type { ChartPeriod } from '../../models/priceChart';
+import { localDateString } from '../../models/purchase';
 import { PageShell } from '../common/PageShell';
 import { SelectMenu } from '../common/SelectMenu';
 import { TextFilters } from '../common/TextFilters';
 import { TrackingSwitch } from '../common/TrackingSwitch';
 import { DetailBand, DetailBandSkeleton } from './DetailBand';
 import { PriceGraph } from './PriceGraph';
+import { PurchaseForm } from './PurchaseForm';
 
 interface Props {
   /** 보여 줄 상품의 번호(id). 주소 `/items/<id>`에서 온다. */
@@ -22,7 +24,10 @@ const PERIOD_OPTIONS: readonly { value: ChartPeriod; label: string }[] = [
   { value: 'all', label: '전체' },
 ];
 
-/** 상세 화면 (docs/screens.md 3장): 상단 띠의 현재가, 기간 고르기, 상태와 추적, 가격 그래프. */
+/**
+ * 상세 화면 (docs/screens.md 3장): 상단 띠의 현재가, 기간 고르기, 상태와 추적, 가격 그래프.
+ * 상태가 보유이면 그래프 아래에 구매 기록 입력칸을 놓는다.
+ */
 export function DetailPage({ itemId }: Props) {
   const screen = useItemDetail(itemId);
   const { load, error } = screen;
@@ -85,6 +90,16 @@ export function DetailPage({ itemId }: Props) {
           )}
         </div>
         <PriceGraph history={history} period={screen.period} now={screen.now} />
+        {item.status === 'owned' && (
+          <PurchaseForm
+            item={item}
+            today={localDateString(screen.now)}
+            saving={screen.saving}
+            error={error?.place === 'purchase' ? error.message : null}
+            onSave={screen.savePurchase}
+            onDismissError={screen.clearError}
+          />
+        )}
       </>
     );
   } else if (load.phase === 'loading') {

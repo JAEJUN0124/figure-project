@@ -122,3 +122,18 @@ export function formatMonthDay(month: number, day: number): string {
 export function formatLongDate(year: number, month: number, day: number): string {
   return `${year}년 ${month}월 ${day}일`;
 }
+
+/**
+ * 월별 지출 그래프를 글로 옮긴 것: `2026년 월별 구매금액. 3월 189,000원, 6월 248,000원`.
+ * 구매가 있는 달만 1월부터 차례로 적는다. `months`는 1월부터 12월까지의 구매금액이다.
+ */
+export function formatSpendingSummary(year: number, months: readonly number[]): string {
+  const parts: string[] = [];
+  months.forEach((amount, index) => {
+    if (amount > 0) {
+      parts.push(`${index + 1}월 ${formatAmount(amount)}원`);
+    }
+  });
+  const title = `${year}년 월별 구매금액`;
+  return parts.length === 0 ? `${title}. 구매 없음` : `${title}. ${parts.join(', ')}`;
+}

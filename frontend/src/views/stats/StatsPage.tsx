@@ -1,6 +1,8 @@
 import { useStatsScreen } from '../../controllers/useStatsScreen';
 import { PageShell } from '../common/PageShell';
 import { CollectionFacts } from './CollectionFacts';
+import { MonthlySpending } from './MonthlySpending';
+import { OwnedTotal } from './OwnedTotal';
 import { PriceChanges } from './PriceChanges';
 import { WantedTotal } from './WantedTotal';
 
@@ -11,15 +13,22 @@ interface Props {
 
 /**
  * 통계 화면 (docs/screens.md 4장): 등록한 상품을 합쳐서 보여 준다.
- * 살 것의 합계, 가격 변동, 수집 현황이 있고, 월별 지출은 뒤 단계에서 더한다.
+ * 상단 띠에 살 것과 산 것의 합계를 나란히 두고, 본문에 가격 변동, 월별 지출, 수집 현황을 둔다.
  */
 export function StatsPage({ onOpenItem }: Props) {
-  const { load, changes, resume, notice, now, reload } = useStatsScreen();
+  const { load, changes, spending, resume, notice, now, reload } = useStatsScreen();
   const stats = load.phase === 'ready' ? load.stats : null;
   const loading = load.phase === 'loading';
 
   return (
-    <PageShell band={<WantedTotal stats={stats} loading={loading} />}>
+    <PageShell
+      band={
+        <div className="heroes">
+          <WantedTotal stats={stats} loading={loading} />
+          <OwnedTotal owned={stats?.owned ?? null} loading={loading} />
+        </div>
+      }
+    >
       {load.phase === 'failed' ? (
         <div className="load-failed">
           <p className="load-failed__text" role="alert">
@@ -32,6 +41,7 @@ export function StatsPage({ onOpenItem }: Props) {
       ) : (
         <div className="stats-sections">
           <PriceChanges changes={changes} loading={loading} now={now} onOpenItem={onOpenItem} />
+          <MonthlySpending spending={spending} loading={loading} />
           <CollectionFacts collection={stats?.collection ?? null} now={now} resume={resume} />
         </div>
       )}
