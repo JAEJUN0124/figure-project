@@ -44,6 +44,12 @@ class ShopRefused(AppError):
     code = "shop_refused"
 
 
+class CollectionHalted(AppError):
+    """샵이 여러 날 연속 거절해, 사용자가 풀 때까지 샵에 요청을 보내지 않는 상태."""
+
+    code = "collection_halted"
+
+
 class FetchFailed(AppError):
     code = "fetch_failed"
 

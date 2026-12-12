@@ -17,4 +17,5 @@ async def stats(request: Request) -> StatsView:
         request.app.state.catalog.overview(),
         requests_today=fetcher.requests_today(),
         paused_today=fetcher.paused_today(),
+        halted=fetcher.halted(),
     )

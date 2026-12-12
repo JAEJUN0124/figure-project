@@ -23,56 +23,8 @@ from figurevault.errors import (
 )
 from figurevault.models.fetch_log import FetchLog
 from figurevault.services.fetcher import USER_AGENT, Fetcher
-from tests.conftest import FakeClock
-from tests.pages import product_page, search_page
-
-
-class Shop:
-    """가짜 샵. 받은 요청을 기록하고 정해 둔 응답을 돌려준다."""
-
-    def __init__(self, clock: FakeClock) -> None:
-        self.clock = clock
-        self.requests: list[httpx.Request] = []
-        self.request_times: list[datetime] = []
-        self.responses: list[httpx.Response | Exception] = []
-        self.in_flight = 0
-        self.max_in_flight = 0
-        # 응답하는 데 걸리는 시간(초).
-        self.duration = 0.0
-
-    async def handle(self, request: httpx.Request) -> httpx.Response:
-        self.requests.append(request)
-        self.request_times.append(self.clock.now())
-        self.in_flight += 1
-        self.max_in_flight = max(self.max_in_flight, self.in_flight)
-        await asyncio.sleep(0)
-        self.clock.advance(seconds=self.duration)
-        self.in_flight -= 1
-        if self.responses:
-            planned = self.responses.pop(0)
-            if isinstance(planned, Exception):
-                raise planned
-            return planned
-        if request.url.path == "/product/search.html":
-            return httpx.Response(200, text=search_page())
-        product_no = int(request.url.params["product_no"])
-        return httpx.Response(200, text=product_page(product_no))
-
-
-@pytest.fixture
-def shop(clock: FakeClock) -> Shop:
-    return Shop(clock)
-
-
-def make_fetcher(session_factory, clock: FakeClock, shop: Shop, tz=UTC) -> Fetcher:
-    return Fetcher(
-        session_factory,
-        transport=httpx.MockTransport(shop.handle),
-        now=clock.now,
-        monotonic=clock.monotonic,
-        sleep=clock.sleep,
-        local_tz=tz,
-    )
+from tests.conftest import FakeClock, make_fetcher
+from tests.pages import product_page
 
 
 def logged(session_factory) -> list[int | None]:

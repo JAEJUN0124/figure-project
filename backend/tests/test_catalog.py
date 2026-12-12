@@ -33,6 +33,9 @@ class SlowFetcher:
             sold_out=False,
         )
 
+    def halted(self) -> bool:
+        return False
+
 
 def add_tracked_items(session_factory, how_many: int) -> None:
     with session_factory() as session:

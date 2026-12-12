@@ -25,6 +25,18 @@ USER_REQUEST_INTERVAL_SECONDS = 1
 DAILY_REQUEST_LIMIT = 100
 MAX_TRACKED_ITEMS = 50
 REFUSAL_STATUS_CODES = frozenset({403, 429, 503})
+# 샵에 요청을 보낸 날을 기준으로 이만큼 연속 거절되면 사용자가 풀 때까지 수집을 중지한다.
+REFUSAL_DAYS_BEFORE_HALT = 3
+
+# 하루 1회 수집 (기획서 F-03, 5.2)
+# 이 시각(PC의 현지 시각) 이후에, 그날 수집을 시도하지 않은 추적 상품을 수집한다.
+COLLECTION_HOUR = 4
+# 수집할 상품이 있는지 확인하는 주기. PC가 잠들었다 깨어나도 1분 안에 알아챈다.
+COLLECTION_CHECK_INTERVAL_SECONDS = 60
+
+# 데이터 상태 (기획서 4장)
+STALE_AFTER_HOURS = 36
+FAILURES_BEFORE_FAILED = 3
 
 # 외부 요청 통제 (기획서 9.1)
 REQUEST_TIMEOUT_SECONDS = 15

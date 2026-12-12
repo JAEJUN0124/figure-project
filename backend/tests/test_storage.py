@@ -7,11 +7,13 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from sqlalchemy import inspect, select
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import inspect, select, text
 
 from figurevault.config import Settings, default_data_dir
-from figurevault.db import create_db_engine, run_migrations
-from figurevault.models import FetchLog
+from figurevault.db import MIGRATIONS_DIR, create_db_engine, make_session_factory, run_migrations
+from figurevault.models import FetchLog, Item
 
 
 def test_migration_creates_tables(settings: Settings) -> None:
@@ -26,7 +28,7 @@ def test_migration_creates_tables(settings: Settings) -> None:
     finally:
         engine.dispose()
 
-    assert {"items", "price_snapshots", "fetch_log"} <= tables
+    assert {"items", "price_snapshots", "fetch_log", "app_state"} <= tables
     assert columns == {
         "id",
         "product_no",
@@ -37,10 +39,41 @@ def test_migration_creates_tables(settings: Settings) -> None:
         "purchase_price",
         "purchase_date",
         "last_fetch_success_at",
+        "last_fetch_attempt_at",
         "consecutive_failures",
         "created_at",
     }
     assert settings.db_path.is_file()
+
+
+def test_upgrade_keeps_items_registered_before_daily_collection(settings: Settings) -> None:
+    """단계 1에서 만든 DB를 그대로 올려 쓴다. 등록한 날을 수집을 시도한 날로 본다."""
+    settings.data_dir.mkdir(parents=True)
+    engine = create_db_engine(settings.db_url)
+    try:
+        config = Config()
+        config.set_main_option("script_location", str(MIGRATIONS_DIR).replace("%", "%%"))
+        with engine.begin() as connection:
+            config.attributes["connection"] = connection
+            command.upgrade(config, "0001")
+            connection.execute(
+                text(
+                    "INSERT INTO items (product_no, name, status, tracking, "
+                    "last_fetch_success_at, consecutive_failures, created_at) "
+                    "VALUES (1001, '상품', 'wishlist', 1, "
+                    "'2026-11-30 04:00:00.000000', 0, '2026-11-29 00:00:00.000000')"
+                )
+            )
+
+        run_migrations(engine)
+
+        with make_session_factory(engine)() as session:
+            item = session.scalar(select(Item))
+    finally:
+        engine.dispose()
+
+    assert item.name == "상품"
+    assert item.last_fetch_attempt_at == datetime(2026, 11, 30, 4, 0, tzinfo=UTC)
 
 
 def test_times_are_stored_as_utc(session_factory) -> None:

@@ -1,0 +1,107 @@
+"""수집을 돌리는 반복과, 서버가 그것을 켜고 끄는지 확인한다."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+from fastapi.testclient import TestClient
+
+from figurevault import __main__ as entry
+from figurevault.app import create_app
+from figurevault.config import COLLECTION_CHECK_INTERVAL_SECONDS, Settings
+from figurevault.jobs.daily_collection import run_daily_collection
+from figurevault.models.collection import CollectionRun
+from tests.test_api import BASE_URL, FakeFetcher
+
+
+class FakeCollection:
+    def __init__(self, outcomes: list) -> None:
+        self.outcomes = outcomes
+        self.calls = 0
+
+    async def collect_due(self) -> CollectionRun:
+        self.calls += 1
+        outcome = self.outcomes.pop(0) if self.outcomes else CollectionRun()
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+class Sleeps:
+    """정해 둔 횟수만큼 기다린 뒤 서버가 꺼지는 것처럼 취소한다."""
+
+    def __init__(self, times: int) -> None:
+        self.times = times
+        self.waits: list[float] = []
+
+    async def __call__(self, seconds: float) -> None:
+        self.waits.append(seconds)
+        if len(self.waits) >= self.times:
+            raise asyncio.CancelledError
+
+
+def test_job_checks_again_every_interval_until_cancelled() -> None:
+    collection = FakeCollection([CollectionRun(collected=2), CollectionRun()])
+    sleeps = Sleeps(3)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(run_daily_collection(collection, sleep=sleeps))
+
+    assert collection.calls == 3
+    assert sleeps.waits == [COLLECTION_CHECK_INTERVAL_SECONDS] * 3
+
+
+def test_an_error_does_not_end_the_job(caplog) -> None:
+    collection = FakeCollection([RuntimeError("DB가 잠김"), CollectionRun(collected=1)])
+    sleeps = Sleeps(2)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(run_daily_collection(collection, sleep=sleeps))
+
+    assert collection.calls == 2
+    assert "수집 작업 중 오류" in caplog.text
+
+
+def test_server_runs_the_job_only_while_it_is_up(monkeypatch, settings: Settings) -> None:
+    events: list[str] = []
+
+    async def fake_job(collection) -> None:
+        events.append("시작")
+        assert collection is app.state.collection
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            events.append("취소")
+            raise
+
+    monkeypatch.setattr("figurevault.app.run_daily_collection", fake_job)
+    app = create_app(settings, fetcher=FakeFetcher(), auto_collect=True)
+
+    with TestClient(app, base_url=BASE_URL) as client:
+        assert client.get("/api/health").status_code == 200
+        assert events == ["시작"]
+
+    assert events == ["시작", "취소"]
+
+
+def test_job_is_off_unless_asked(monkeypatch, settings: Settings) -> None:
+    async def fake_job(collection) -> None:
+        raise AssertionError("수집 반복이 켜짐")
+
+    monkeypatch.setattr("figurevault.app.run_daily_collection", fake_job)
+
+    with TestClient(create_app(settings, fetcher=FakeFetcher()), base_url=BASE_URL) as client:
+        assert client.get("/api/health").status_code == 200
+
+
+def test_entry_point_turns_the_job_on(monkeypatch, settings: Settings) -> None:
+    served = []
+    monkeypatch.setattr(entry, "load_settings", lambda: settings)
+    monkeypatch.setattr(entry, "probe_port", lambda _settings: entry.PORT_FREE)
+    monkeypatch.setattr(entry.uvicorn, "run", lambda app, **_options: served.append(app))
+
+    assert entry.main(["--no-browser"]) == 0
+
+    assert served[0].state.auto_collect is True
+    served[0].state.engine.dispose()

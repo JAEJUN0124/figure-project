@@ -9,6 +9,7 @@ class CollectorView(BaseModel):
     requests_today: int
     daily_limit: int
     paused_today: bool
+    halted: bool
 
 
 class HealthView(BaseModel):

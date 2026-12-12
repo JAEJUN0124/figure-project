@@ -6,6 +6,9 @@
 간격은 두 가지다. 자동 수집은 10초, 사용자가 직접 누른 요청(검색, 등록)은 1초이고,
 어느 쪽이든 바로 앞 요청이 끝난 때부터 잰다. 하루 상한과 거절 응답 뒤의 중지는
 두 가지에 똑같이 적용된다.
+
+거절 응답을 받으면 그날은 더 요청하지 않는다. 샵에 요청을 보낸 날을 기준으로 3일 연속
+거절되면 중지 상태가 되고, 사용자가 풀 때까지 어떤 요청도 보내지 않는다.
 """
 
 from __future__ import annotations
@@ -13,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime, tzinfo
+from datetime import UTC, date, datetime, tzinfo
 
 import httpx
 from sqlalchemy import func, select
@@ -24,17 +27,20 @@ from figurevault.config import (
     DAILY_REQUEST_LIMIT,
     MAX_RESPONSE_BYTES,
     MIN_REQUEST_INTERVAL_SECONDS,
+    REFUSAL_DAYS_BEFORE_HALT,
     REFUSAL_STATUS_CODES,
     REQUEST_TIMEOUT_SECONDS,
     USER_REQUEST_INTERVAL_SECONDS,
 )
 from figurevault.db import utcnow
 from figurevault.errors import (
+    CollectionHalted,
     DailyLimitReached,
     FetchFailed,
     ProductNotFound,
     ShopRefused,
 )
+from figurevault.models.app_state import AppState
 from figurevault.models.fetch_log import FetchLog
 from figurevault.services.page_parser import ProductInfo, parse_product_page
 from figurevault.services.search_parser import SearchPage, parse_search_page
@@ -44,6 +50,8 @@ from figurevault.services.shop_url import build_product_url, build_search_url
 USER_AGENT = f"{APP_NAME}/{__version__}"
 # 네트워크 오류에 한해 한 번 다시 시도한다.
 MAX_ATTEMPTS = 2
+# 사용자가 중지를 푼 시각을 적어 두는 이름. 이 시각보다 앞선 거절은 연속으로 세지 않는다.
+RESUMED_AT_KEY = "collection_resumed_at"
 
 
 class _ResponseTooLarge(Exception):
@@ -109,6 +117,22 @@ class Fetcher:
         with self._session_factory() as session:
             return self._refused_today(session)
 
+    def halted(self) -> bool:
+        """샵이 여러 날 연속 거절해 수집이 중지된 상태인지."""
+        with self._session_factory() as session:
+            return self._halted(session)
+
+    def resume(self) -> None:
+        """사용자가 중지를 푼다. 오늘 받은 거절은 그대로라서 다시 시도하는 것은 다음 날부터다."""
+        with self._session_factory() as session:
+            entry = session.get(AppState, RESUMED_AT_KEY)
+            value = self._now().astimezone(UTC).isoformat()
+            if entry is None:
+                session.add(AppState(key=RESUMED_AT_KEY, value=value))
+            else:
+                entry.value = value
+            session.commit()
+
     # --- 대기열 안에서만 부르는 것 ---
 
     async def _get(self, url: str, interval: float) -> str:
@@ -157,6 +181,8 @@ class Fetcher:
 
     def _ensure_allowed(self) -> None:
         with self._session_factory() as session:
+            if self._halted(session):
+                raise CollectionHalted("연속 거절로 수집을 중지한 상태")
             if self._refused_today(session):
                 raise ShopRefused("오늘 거절 응답을 받아 수집을 멈춤")
             if self._count_today(session) >= DAILY_REQUEST_LIMIT:
@@ -224,6 +250,43 @@ class Fetcher:
             .limit(1)
         )
         return session.scalar(query) is not None
+
+    def _halted(self, session: Session) -> bool:
+        """샵에 요청을 보낸 가장 최근의 날들이 연달아 거절로 끝났는지.
+
+        따로 세는 값을 두지 않고 요청 기록에서 계산한다. 요청을 보내지 않은 날(PC가 꺼져
+        있던 날)은 건너뛴다. 사용자가 중지를 풀었으면 그 뒤의 기록만 본다.
+        """
+        # 하루에 상한까지만 보내므로 이만큼이면 최근의 날들을 다 담는다.
+        query = (
+            select(FetchLog.requested_at, FetchLog.status_code)
+            .order_by(FetchLog.id.desc())
+            .limit(REFUSAL_DAYS_BEFORE_HALT * DAILY_REQUEST_LIMIT)
+        )
+        resumed_at = self._resumed_at(session)
+        if resumed_at is not None:
+            query = query.where(FetchLog.requested_at > resumed_at)
+
+        refused_by_day: dict[date, bool] = {}
+        for requested_at, status_code in session.execute(query):
+            day = requested_at.astimezone(self._local_tz).date()
+            if day not in refused_by_day:
+                if len(refused_by_day) == REFUSAL_DAYS_BEFORE_HALT:
+                    break
+                refused_by_day[day] = False
+            if status_code in REFUSAL_STATUS_CODES:
+                refused_by_day[day] = True
+        return len(refused_by_day) == REFUSAL_DAYS_BEFORE_HALT and all(refused_by_day.values())
+
+    def _resumed_at(self, session: Session) -> datetime | None:
+        entry = session.get(AppState, RESUMED_AT_KEY)
+        if entry is None:
+            return None
+        try:
+            value = datetime.fromisoformat(entry.value)
+        except ValueError:
+            return None
+        return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
     def _last_end_from_log(self) -> float | None:
         """기록의 마지막 요청 시각을 단조 시계의 값으로 옮긴다. 다시 켠 직후에 쓴다.

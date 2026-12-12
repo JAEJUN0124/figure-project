@@ -10,7 +10,14 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 from figurevault.config import NAME_MAX_LENGTH
 from figurevault.models.catalog import Catalog
 from figurevault.models.item import ItemStatus
-from figurevault.views.item_view import ItemListView, ItemView, render_item, render_item_list
+from figurevault.views.item_view import (
+    ItemDetailView,
+    ItemListView,
+    ItemView,
+    render_item,
+    render_item_detail,
+    render_item_list,
+)
 
 router = APIRouter(prefix="/items")
 
@@ -62,6 +69,14 @@ async def list_items(catalog: CatalogDep) -> ItemListView:
 @router.post("", status_code=201)
 async def register_item(body: RegisterRequest, catalog: CatalogDep) -> ItemView:
     return render_item(await catalog.register(body.url))
+
+
+@router.get("/{item_id}")
+async def get_item(
+    item_id: Annotated[int, Path(ge=1, le=_ID_MAX)], catalog: CatalogDep
+) -> ItemDetailView:
+    """상품 하나와 가격 기록. 저장된 값만 읽고 샵에는 묻지 않는다."""
+    return render_item_detail(catalog.get(item_id))
 
 
 @router.patch("/{item_id}")

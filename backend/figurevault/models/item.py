@@ -19,6 +19,16 @@ class ItemStatus(enum.StrEnum):
     OWNED = "owned"
 
 
+class DataStatus(enum.StrEnum):
+    """가격 기록의 상태 (기획서 4장). 품절은 가격 기록의 값으로 따로 알린다."""
+
+    OK = "ok"
+    STALE = "stale"
+    FAILED = "failed"
+    HALTED = "halted"
+    UNTRACKED = "untracked"
+
+
 class Item(Base):
     __tablename__ = "items"
 
@@ -38,9 +48,10 @@ class Item(Base):
         default=ItemStatus.WISHLIST,
     )
     tracking: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    # 구매 기록은 단계 3에서 쓴다.
     purchase_price: Mapped[int | None] = mapped_column(Integer)
     purchase_date: Mapped[date | None] = mapped_column(Date)
     last_fetch_success_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # 성공이든 실패든 마지막으로 수집을 시도한 시각. 하루에 한 번만 시도하는 데 쓴다.
+    last_fetch_attempt_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     consecutive_failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)

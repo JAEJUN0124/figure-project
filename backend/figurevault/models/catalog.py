@@ -1,17 +1,22 @@
-"""상품 규칙: 등록, 목록, 상태·추적·이름 변경 (기획서 F-01, F-02)."""
+"""상품 규칙: 등록, 목록, 상세, 상태·추적·이름 변경, 합계 (기획서 F-01, F-02, F-04, F-05)."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Protocol
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, aliased, sessionmaker
 
-from figurevault.config import MAX_TRACKED_ITEMS, NAME_MAX_LENGTH
+from figurevault.config import (
+    FAILURES_BEFORE_FAILED,
+    MAX_TRACKED_ITEMS,
+    NAME_MAX_LENGTH,
+    STALE_AFTER_HOURS,
+)
 from figurevault.db import utcnow
 from figurevault.errors import (
     DuplicateItem,
@@ -19,7 +24,7 @@ from figurevault.errors import (
     ItemNotFound,
     TrackingLimitReached,
 )
-from figurevault.models.item import Item, ItemStatus
+from figurevault.models.item import DataStatus, Item, ItemStatus
 from figurevault.models.price_snapshot import PriceSnapshot
 from figurevault.services.page_parser import ProductInfo
 from figurevault.services.search_parser import SearchHit, SearchPage
@@ -31,14 +36,36 @@ class ProductFetcher(Protocol):
 
     async def search_products(self, keyword: str) -> SearchPage: ...
 
+    def halted(self) -> bool: ...
+
 
 @dataclass(frozen=True)
 class ItemState:
-    """상품과 마지막으로 수집한 가격."""
+    """상품과 그 가격 기록에서 뽑은 값."""
 
     item: Item
+    # 마지막으로 수집한 가격과 품절 여부.
     price: int | None
     sold_out: bool | None
+    # 등록할 때 읽은 가격(가격 기록의 첫 값)과 기록된 최저가.
+    first_price: int | None
+    lowest_price: int | None
+    data_status: DataStatus
+
+    @property
+    def change(self) -> int | None:
+        """등록 때 대비 변동. 내렸으면 음수다."""
+        if self.price is None or self.first_price is None:
+            return None
+        return self.price - self.first_price
+
+
+@dataclass(frozen=True)
+class ItemDetail:
+    """상품 하나와 가격 기록 전체. 오래된 기록이 앞에 온다."""
+
+    state: ItemState
+    history: list[PriceSnapshot]
 
 
 @dataclass(frozen=True)
@@ -69,7 +96,14 @@ class Overview:
     """등록한 상품 전체를 합친 값 (기획서 F-05)."""
 
     by_status: dict[ItemStatus, StatusTotal]
+    # 살 것(위시리스트와 예약)의 등록 때 대비 변동을 더한 값.
+    wanted_change: int
+    # 살 것 가운데 가격이 등록 때와 다르거나 품절인 상품.
+    changed: list[ItemState]
     tracked_count: int
+    # 추적 중인 상품 가운데 갱신이 늦은 것과 수집이 연속 실패한 것의 수.
+    stale_count: int
+    failed_count: int
     # 상품들의 마지막 수집 성공 시각 가운데 가장 늦은 것. 상품이 없으면 None.
     last_fetched_at: datetime | None
 
@@ -91,17 +125,16 @@ class Catalog:
 
     def list_items(self) -> list[ItemState]:
         """최근에 등록한 상품이 앞에 온다."""
-        latest_ids = select(func.max(PriceSnapshot.id)).group_by(PriceSnapshot.item_id)
-        query = (
-            select(Item, PriceSnapshot)
-            .outerjoin(
-                PriceSnapshot,
-                (PriceSnapshot.item_id == Item.id) & PriceSnapshot.id.in_(latest_ids),
-            )
-            .order_by(Item.created_at.desc(), Item.id.desc())
-        )
         with self._session_factory() as session:
-            return [_state(item, snapshot) for item, snapshot in session.execute(query)]
+            return self._states(session)
+
+    def get(self, item_id: int) -> ItemDetail:
+        """상품 하나와 가격 기록 전체. 저장된 값만 읽는다."""
+        with self._session_factory() as session:
+            state = self._state_of(session, item_id)
+            history = select(PriceSnapshot).where(PriceSnapshot.item_id == item_id)
+            history = history.order_by(PriceSnapshot.fetched_at, PriceSnapshot.id)
+            return ItemDetail(state=state, history=list(session.scalars(history)))
 
     def tracked_count(self) -> int:
         with self._session_factory() as session:
@@ -120,6 +153,7 @@ class Catalog:
             )
             for status in ItemStatus
         }
+        wanted = [state for state in states if state.item.status != ItemStatus.OWNED]
         fetched = [
             state.item.last_fetch_success_at
             for state in states
@@ -127,7 +161,11 @@ class Catalog:
         ]
         return Overview(
             by_status=by_status,
+            wanted_change=sum(state.change or 0 for state in wanted),
+            changed=[state for state in wanted if state.change or state.sold_out],
             tracked_count=sum(1 for state in states if state.item.tracking),
+            stale_count=sum(1 for state in states if state.data_status == DataStatus.STALE),
+            failed_count=sum(1 for state in states if state.data_status == DataStatus.FAILED),
             last_fetched_at=max(fetched, default=None),
         )
 
@@ -181,6 +219,8 @@ class Catalog:
                 status=ItemStatus.WISHLIST,
                 tracking=True,
                 last_fetch_success_at=fetched_at,
+                # 등록도 그날의 수집으로 센다. 같은 날 다시 수집하지 않는다.
+                last_fetch_attempt_at=fetched_at,
                 consecutive_failures=0,
                 created_at=fetched_at,
             )
@@ -194,7 +234,7 @@ class Catalog:
             )
             session.add(snapshot)
             session.commit()
-            return _state(item, snapshot)
+            return self._state_of(session, item.id)
 
     def update(
         self,
@@ -230,13 +270,63 @@ class Catalog:
                 item.tracking = tracking
 
             session.commit()
-            return _state(item, _latest_snapshot(session, item.id))
+            return self._state_of(session, item.id)
+
+    def _states(self, session: Session, *conditions) -> list[ItemState]:
+        """상품마다 마지막 가격, 첫 가격, 최저가를 붙인다. 최근에 등록한 상품이 앞에 온다."""
+        facts = (
+            select(
+                PriceSnapshot.item_id.label("item_id"),
+                func.min(PriceSnapshot.id).label("first_id"),
+                func.max(PriceSnapshot.id).label("last_id"),
+                func.min(PriceSnapshot.price).label("lowest_price"),
+            )
+            .group_by(PriceSnapshot.item_id)
+            .subquery()
+        )
+        first = aliased(PriceSnapshot)
+        last = aliased(PriceSnapshot)
+        query = (
+            select(Item, last, first.price, facts.c.lowest_price)
+            .outerjoin(facts, facts.c.item_id == Item.id)
+            .outerjoin(last, last.id == facts.c.last_id)
+            .outerjoin(first, first.id == facts.c.first_id)
+            .where(*conditions)
+            .order_by(Item.created_at.desc(), Item.id.desc())
+        )
+        now = self._now()
+        halted = self._fetcher.halted()
+        return [
+            ItemState(
+                item=item,
+                price=None if snapshot is None else snapshot.price,
+                sold_out=None if snapshot is None else snapshot.sold_out,
+                first_price=first_price,
+                lowest_price=lowest_price,
+                data_status=_data_status(item, now=now, halted=halted),
+            )
+            for item, snapshot, first_price, lowest_price in session.execute(query)
+        ]
+
+    def _state_of(self, session: Session, item_id: int) -> ItemState:
+        states = self._states(session, Item.id == item_id)
+        if not states:
+            raise ItemNotFound()
+        return states[0]
 
 
-def _state(item: Item, snapshot: PriceSnapshot | None) -> ItemState:
-    if snapshot is None:
-        return ItemState(item=item, price=None, sold_out=None)
-    return ItemState(item=item, price=snapshot.price, sold_out=snapshot.sold_out)
+def _data_status(item: Item, *, now: datetime, halted: bool) -> DataStatus:
+    """가격 기록의 상태 (기획서 4장). 추적을 꺼 둔 상품은 수집하지 않으므로 따지지 않는다."""
+    if not item.tracking:
+        return DataStatus.UNTRACKED
+    if halted:
+        return DataStatus.HALTED
+    if item.consecutive_failures >= FAILURES_BEFORE_FAILED:
+        return DataStatus.FAILED
+    last_success = item.last_fetch_success_at
+    if last_success is None or now - last_success > timedelta(hours=STALE_AFTER_HOURS):
+        return DataStatus.STALE
+    return DataStatus.OK
 
 
 def _tracked_count(session: Session) -> int:
@@ -251,13 +341,3 @@ def _ensure_can_register(session: Session, product_no: int, *, pending: int) -> 
         raise DuplicateItem()
     if _tracked_count(session) + pending >= MAX_TRACKED_ITEMS:
         raise TrackingLimitReached()
-
-
-def _latest_snapshot(session: Session, item_id: int) -> PriceSnapshot | None:
-    query = (
-        select(PriceSnapshot)
-        .where(PriceSnapshot.item_id == item_id)
-        .order_by(PriceSnapshot.id.desc())
-        .limit(1)
-    )
-    return session.scalar(query)

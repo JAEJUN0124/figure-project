@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 from figurevault.app import create_app
 from figurevault.config import Settings
-from figurevault.db import create_db_engine, make_session_factory
+from figurevault.db import create_db_engine, make_session_factory, utcnow
 from figurevault.errors import (
     AppError,
+    CollectionHalted,
     DailyLimitReached,
     FetchFailed,
     ParseFailed,
@@ -41,6 +44,8 @@ class FakeFetcher:
         self.error: Exception | None = None
         self.sold_out = False
         self.paused = False
+        self.is_halted = False
+        self.resumes = 0
 
     async def search_products(self, keyword: str) -> SearchPage:
         self.searches.append(keyword)
@@ -67,6 +72,13 @@ class FakeFetcher:
     def paused_today(self) -> bool:
         return self.paused
 
+    def halted(self) -> bool:
+        return self.is_halted
+
+    def resume(self) -> None:
+        self.resumes += 1
+        self.is_halted = False
+
 
 @pytest.fixture
 def fetcher() -> FakeFetcher:
@@ -84,13 +96,35 @@ def register(client: TestClient, product_no: int) -> httpx.Response:
     return client.post("/api/items", json={"url": SHOP_URL.format(product_no)}, headers=ORIGIN)
 
 
-def count(settings: Settings, model) -> int:
+@contextmanager
+def db(settings: Settings) -> Iterator[Session]:
+    """테스트가 저장된 값을 직접 읽고 고칠 때 쓴다."""
     engine = create_db_engine(settings.db_url)
     try:
         with make_session_factory(engine)() as session:
-            return session.scalar(select(func.count(model.id))) or 0
+            yield session
     finally:
         engine.dispose()
+
+
+def count(settings: Settings, model) -> int:
+    with db(settings) as session:
+        return session.scalar(select(func.count(model.id))) or 0
+
+
+def add_price(settings: Settings, item_id: int, price: int, *, sold_out: bool = False) -> None:
+    """등록 뒤의 수집을 흉내 내어 가격 기록을 하나 더한다."""
+    with db(settings) as session:
+        latest = session.scalar(select(func.max(PriceSnapshot.fetched_at)))
+        fetched_at = latest.replace(tzinfo=UTC) + timedelta(days=1)
+        session.add(
+            PriceSnapshot(item_id=item_id, fetched_at=fetched_at, price=price, sold_out=sold_out)
+        )
+        session.commit()
+
+
+def settings_of(client: TestClient) -> Settings:
+    return client.app.state.settings
 
 
 def add_tracked_items(settings: Settings, how_many: int) -> None:
@@ -131,6 +165,7 @@ def test_collector_status(client: TestClient, fetcher: FakeFetcher) -> None:
         "requests_today": 1,
         "daily_limit": 100,
         "paused_today": True,
+        "halted": False,
     }
 
 
@@ -144,16 +179,21 @@ def test_stats_of_an_empty_list(client: TestClient) -> None:
     assert response.json() == {
         "wanted": {
             "amount": 0,
+            "change": 0,
             "wishlist": {"count": 0, "amount": 0},
             "reserved": {"count": 0, "amount": 0},
         },
         "owned": {"count": 0},
+        "changed_items": [],
         "collection": {
             "tracked_count": 0,
             "tracked_limit": 50,
             "requests_today": 0,
             "daily_limit": 100,
             "paused_today": False,
+            "halted": False,
+            "stale_count": 0,
+            "failed_count": 0,
             "last_fetched_at": None,
         },
     }
@@ -169,6 +209,7 @@ def test_stats_add_up_items_by_status(client: TestClient, fetcher: FakeFetcher) 
 
     assert stats["wanted"] == {
         "amount": 10010 + 10020 + 10030,
+        "change": 0,
         "wishlist": {"count": 2, "amount": 10010 + 10020},
         "reserved": {"count": 1, "amount": 10030},
     }
@@ -240,9 +281,16 @@ def test_register_fills_name_price_and_stock(client: TestClient, fetcher: FakeFe
         "tracking",
         "price",
         "sold_out",
+        "first_price",
+        "lowest_price",
+        "data_status",
+        "purchase_price",
+        "purchase_date",
         "last_fetched_at",
         "created_at",
     }
+    assert item["first_price"] == item["lowest_price"] == 268_130
+    assert item["data_status"] == "ok"
     assert fetcher.calls == [26813]
 
     listing = client.get("/api/items").json()
@@ -524,6 +572,150 @@ def test_delete_is_not_offered(client: TestClient) -> None:
     assert len(client.get("/api/items").json()["items"]) == 1
 
 
+# --- 가격 변동과 상세 조회 ---
+
+
+def test_item_reports_first_and_lowest_price(client: TestClient, settings: Settings) -> None:
+    item = register(client, 1001).json()
+    add_price(settings, item["id"], 9_000)
+    add_price(settings, item["id"], 9_500, sold_out=True)
+
+    listed = client.get("/api/items").json()["items"][0]
+
+    assert listed["price"] == 9_500
+    assert listed["sold_out"] is True
+    assert listed["first_price"] == 10_010
+    assert listed["lowest_price"] == 9_000
+
+
+def test_detail_returns_the_item_and_its_history(
+    client: TestClient, fetcher: FakeFetcher, settings: Settings
+) -> None:
+    item = register(client, 1001).json()
+    register(client, 1002)
+    add_price(settings, item["id"], 9_000)
+    add_price(settings, item["id"], 9_500, sold_out=True)
+
+    response = client.get(f"/api/items/{item['id']}")
+
+    assert response.status_code == 200
+    detail = response.json()
+    assert set(detail) == {"item", "history"}
+    assert detail["item"] == client.get("/api/items").json()["items"][1]
+    # 오래된 기록이 앞에 온다. 다른 상품의 기록은 섞이지 않는다.
+    assert [(entry["price"], entry["sold_out"]) for entry in detail["history"]] == [
+        (10_010, False),
+        (9_000, False),
+        (9_500, True),
+    ]
+    times = [entry["fetched_at"] for entry in detail["history"]]
+    assert times == sorted(times)
+    assert all(time.endswith("Z") for time in times)
+    # 저장된 값만 읽는다.
+    assert fetcher.calls == [1001, 1002]
+
+
+def test_detail_of_unknown_item(client: TestClient) -> None:
+    response = client.get("/api/items/999")
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "item_not_found"
+
+
+@pytest.mark.parametrize("item_id", ["0", "-1", "abc", "1.5", "99999999999"])
+def test_detail_validates_id(client: TestClient, item_id: str) -> None:
+    response = client.get(f"/api/items/{item_id}")
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+def test_data_status_follows_the_collection_record(
+    client: TestClient, fetcher: FakeFetcher, settings: Settings
+) -> None:
+    ids = [register(client, no).json()["id"] for no in (1001, 1002, 1003, 1004)]
+    with db(settings) as session:
+        # 36시간 넘게 수집하지 못한 상품, 3회 연속 실패한 상품.
+        session.get(Item, ids[1]).last_fetch_success_at = utcnow() - timedelta(hours=37)
+        session.get(Item, ids[2]).consecutive_failures = 3
+        session.commit()
+    patch(client, ids[3], tracking=False)
+
+    def statuses() -> list[str]:
+        items = client.get("/api/items").json()["items"]
+        return [item["data_status"] for item in reversed(items)]
+
+    assert statuses() == ["ok", "stale", "failed", "untracked"]
+    # 수집이 중지되면 추적 중인 상품은 모두 중지로 보인다.
+    fetcher.is_halted = True
+    assert statuses() == ["halted", "halted", "halted", "untracked"]
+
+
+def test_stats_list_items_whose_price_changed_or_sold_out(
+    client: TestClient, settings: Settings
+) -> None:
+    ids = {no: register(client, no).json()["id"] for no in (1001, 1002, 1003, 1004, 1005)}
+    add_price(settings, ids[1001], 10_010 + 3_000)  # 오름
+    add_price(settings, ids[1002], 10_020 - 2_000)  # 내림
+    add_price(settings, ids[1003], 10_030)  # 그대로
+    add_price(settings, ids[1004], 10_040, sold_out=True)  # 가격은 그대로, 품절
+    add_price(settings, ids[1005], 10_050 + 9_000)  # 올랐지만 이미 산 상품
+    patch(client, ids[1005], status="owned")
+    patch(client, ids[1002], status="reserved")
+    with db(settings) as session:
+        session.get(Item, ids[1001]).consecutive_failures = 3
+        session.get(Item, ids[1003]).last_fetch_success_at = utcnow() - timedelta(days=3)
+        session.commit()
+
+    stats = client.get("/api/stats").json()
+
+    assert stats["wanted"]["change"] == 3_000 - 2_000
+    # 최근에 등록한 상품이 앞에 온다. 살 것이 아닌 상품과 그대로인 상품은 빠진다.
+    assert [item["product_no"] for item in stats["changed_items"]] == [1004, 1002, 1001]
+    assert stats["changed_items"][1] == client.get(f"/api/items/{ids[1002]}").json()["item"]
+    assert stats["collection"]["failed_count"] == 1
+    assert stats["collection"]["stale_count"] == 1
+
+
+def test_collector_reports_a_halt_and_resumes_it(client: TestClient, fetcher: FakeFetcher) -> None:
+    fetcher.is_halted = True
+    assert client.get("/api/collector").json()["halted"] is True
+    assert client.get("/api/stats").json()["collection"]["halted"] is True
+
+    # 다른 사이트가 사용자 대신 수집을 다시 켤 수 없다.
+    assert client.post("/api/collector/resume").status_code == 403
+    assert fetcher.resumes == 0
+
+    response = client.post("/api/collector/resume", headers=ORIGIN)
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "requests_today": 0,
+        "daily_limit": 100,
+        "paused_today": False,
+        "halted": False,
+    }
+    assert fetcher.resumes == 1
+    assert client.get("/api/collector/resume").status_code == 405
+
+
+def test_registration_is_refused_while_collection_is_halted(
+    client: TestClient, fetcher: FakeFetcher
+) -> None:
+    fetcher.error = CollectionHalted()
+
+    response = register(client, 1001)
+
+    assert response.status_code == 503
+    assert response.json()["error"] == {
+        "code": "collection_halted",
+        "message": (
+            "샵이 3일 연속 요청을 거절해 수집을 중지했습니다. 통계 화면에서 다시 켤 수 있습니다."
+        ),
+    }
+    assert count(settings_of(client), Item) == 0
+
+
 # --- 실제 수집기를 끼운 등록 ---
 
 
@@ -550,7 +742,12 @@ def test_register_through_real_fetcher(settings: Settings) -> None:
     assert [str(request.url) for request in seen] == [
         "https://maniahouse.co.kr/product/detail.html?product_no=26813"
     ]
-    assert collector == {"requests_today": 1, "daily_limit": 100, "paused_today": False}
+    assert collector == {
+        "requests_today": 1,
+        "daily_limit": 100,
+        "paused_today": False,
+        "halted": False,
+    }
     assert count(settings, FetchLog) == 1
     assert count(settings, PriceSnapshot) == 1
 

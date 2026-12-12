@@ -73,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    app = create_app(settings)
+    app = create_app(settings, auto_collect=True)
     print(f"{APP_NAME} {__version__}: {url}")
     print(f"데이터 폴더: {settings.data_dir}")
     if not args.no_browser:

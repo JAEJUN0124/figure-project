@@ -203,6 +203,21 @@ def test_stats_address_serves_the_same_screen_file(client: TestClient) -> None:
     assert client.post("/stats", headers=ORIGIN).status_code == 405
 
 
+def test_detail_address_serves_the_same_screen_file(client: TestClient) -> None:
+    """상세 화면 주소로 바로 열거나 새로 고쳐도 화면이 뜬다. 상품이 있는지는 화면이 확인한다."""
+    page = client.get("/items/12")
+
+    assert page.status_code == 200
+    assert page.text == client.get("/").text
+    assert page.headers["cache-control"] == "no-cache"
+    assert_protected(page)
+    assert client.get("/items/12", headers={"Host": "attacker.example"}).status_code == 403
+    assert client.post("/items/12", headers=ORIGIN).status_code == 405
+    # 숫자로 된 id만 화면 주소다.
+    for path in ("/items/abc", "/items/12/extra", "/items/"):
+        assert client.get(path).status_code == 404
+
+
 def test_missing_file_is_a_plain_404(client: TestClient) -> None:
     response = client.get("/nothing.js")
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import mimetypes
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -16,7 +18,9 @@ from figurevault.config import Settings, load_settings
 from figurevault.controllers import items, search, stats, system
 from figurevault.controllers.errors import register_error_handlers
 from figurevault.db import create_db_engine, make_session_factory, run_migrations
+from figurevault.jobs.daily_collection import run_daily_collection
 from figurevault.models.catalog import Catalog, ProductFetcher
+from figurevault.models.collection import PriceCollection
 from figurevault.security import LocalOnlyMiddleware
 from figurevault.services.fetcher import Fetcher
 
@@ -27,7 +31,8 @@ mimetypes.add_type("text/css", ".css")
 mimetypes.add_type("image/svg+xml", ".svg")
 
 # 목록(`/`) 말고 화면이 쓰는 주소. 화면 파일(index.html)을 그대로 준다.
-SCREEN_PATHS = ("/stats",)
+# 상세 화면의 주소는 숫자로 된 상품 id만 받는다.
+SCREEN_PATHS = ("/stats", "/items/{item_id:int}")
 
 
 def create_app(
@@ -35,8 +40,12 @@ def create_app(
     *,
     fetcher: ProductFetcher | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
+    auto_collect: bool = False,
 ) -> FastAPI:
-    """`fetcher`와 `transport`는 테스트에서 샵 요청을 대신할 때만 넘긴다."""
+    """`fetcher`와 `transport`는 테스트에서 샵 요청을 대신할 때만 넘긴다.
+
+    `auto_collect`를 켜면 서버가 떠 있는 동안 하루 1회 수집이 돈다. 실행 진입점만 켠다.
+    """
     settings = settings or load_settings()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
 
@@ -45,9 +54,18 @@ def create_app(
     session_factory = make_session_factory(engine)
 
     @asynccontextmanager
-    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        yield
-        engine.dispose()
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        job = None
+        if auto_collect:
+            job = asyncio.create_task(run_daily_collection(app.state.collection))
+        try:
+            yield
+        finally:
+            if job is not None:
+                job.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await job
+            engine.dispose()
 
     # API 문서 화면은 외부 스크립트를 불러오므로 두지 않는다.
     app = FastAPI(
@@ -62,6 +80,8 @@ def create_app(
     app.state.engine = engine
     app.state.fetcher = fetcher or Fetcher(session_factory, transport=transport)
     app.state.catalog = Catalog(session_factory, app.state.fetcher)
+    app.state.collection = PriceCollection(session_factory, app.state.fetcher)
+    app.state.auto_collect = auto_collect
 
     app.include_router(items.router, prefix="/api")
     app.include_router(search.router, prefix="/api")
@@ -71,8 +91,8 @@ def create_app(
 
     index_file = settings.static_dir / "index.html"
     if index_file.is_file():
-        # 화면이 주소로 나뉜다(목록 `/`, 통계 `/stats`). 통계 주소로 바로 열거나 새로 고쳐도
-        # 같은 화면 파일을 준다.
+        # 화면이 주소로 나뉜다(목록 `/`, 통계 `/stats`, 상세 `/items/<id>`). 그 주소로 바로
+        # 열거나 새로 고쳐도 같은 화면 파일을 준다.
         async def _screen() -> FileResponse:
             return FileResponse(index_file)
 
