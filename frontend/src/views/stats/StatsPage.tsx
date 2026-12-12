@@ -1,4 +1,5 @@
 import { useStatsScreen } from '../../controllers/useStatsScreen';
+import { LiveNotice } from '../common/LiveNotice';
 import { PageShell } from '../common/PageShell';
 import { CollectionFacts } from './CollectionFacts';
 import { MonthlySpending } from './MonthlySpending';
@@ -7,16 +8,18 @@ import { PriceChanges } from './PriceChanges';
 import { WantedTotal } from './WantedTotal';
 
 interface Props {
+  /** 통계가 지금 보이는 화면인지. 한 번 연 뒤로는 다른 화면을 보는 동안에도 남아 있다. */
+  shown: boolean;
   /** 가격 변동 구역의 상품명을 눌렀을 때 상세 화면으로 옮긴다. */
-  onOpenItem: (itemId: number) => void;
+  onOpenItem: (itemId: number, link: HTMLElement) => void;
 }
 
 /**
  * 통계 화면 (docs/screens.md 4장): 등록한 상품을 합쳐서 보여 준다.
  * 상단 띠에 살 것과 산 것의 합계를 나란히 두고, 본문에 가격 변동, 월별 지출, 수집 현황을 둔다.
  */
-export function StatsPage({ onOpenItem }: Props) {
-  const { load, changes, spending, resume, notice, now, reload } = useStatsScreen();
+export function StatsPage({ shown, onOpenItem }: Props) {
+  const { load, changes, spending, resume, notice, now, reload } = useStatsScreen({ shown });
   const stats = load.phase === 'ready' ? load.stats : null;
   const loading = load.phase === 'loading';
 
@@ -50,9 +53,7 @@ export function StatsPage({ onOpenItem }: Props) {
           통계를 불러오는 중입니다.
         </p>
       )}
-      <p className="visually-hidden" role="status" aria-live="polite">
-        {notice}
-      </p>
+      <LiveNotice notice={notice} />
     </PageShell>
   );
 }

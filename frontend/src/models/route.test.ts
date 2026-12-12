@@ -32,6 +32,13 @@ describe('placeFromPath', () => {
     expect(placeFromPath('/items/2048')).toEqual({ screen: 'detail', itemId: 2048 });
   });
 
+  it('서버가 받는 가장 큰 번호까지만 상품 번호로 본다', () => {
+    expect(placeFromPath('/items/2147483647')).toEqual({ screen: 'detail', itemId: 2147483647 });
+    expect(placeFromPath('/items/2147483648')).toEqual({ screen: 'list' });
+    expect(placeFromPath('/items/4294967296')).toEqual({ screen: 'list' });
+    expect(placeFromPath('/items/9007199254740991')).toEqual({ screen: 'list' });
+  });
+
   it.each([
     '/items',
     '/items/',

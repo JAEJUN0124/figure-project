@@ -40,6 +40,11 @@
   line-height: 1.875rem;
 }
 
+/* 제목은 화면을 옮겨 왔을 때만 초점을 받는다. 누르는 요소가 아니므로 테두리를 그리지 않는다. */
+.detail .name__text:focus {
+  outline: none;
+}
+
 /* 누르는 자리(44px)가 줄 높이(30px)를 늘리지 않게 위아래로 겹친다. */
 .detail .name .icon-button {
   margin-top: -7px;

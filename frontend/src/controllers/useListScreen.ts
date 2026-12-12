@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { CollectorStatus, Item } from '../models/types';
 import { useCollectorStatus } from './useCollectorStatus';
 import { useItemList, type ItemListController } from './useItemList';
+import { useNotice, type Notice } from './useNotice';
 import { useNow } from './useNow';
 import { useRegistration, type Registration } from './useRegistration';
 
@@ -16,7 +17,7 @@ export interface ListScreen {
   registration: Registration;
   list: ItemListController;
   /** 방금 끝난 동작의 결과. 화면 읽기 프로그램에 알리는 데 쓴다. */
-  notice: string;
+  notice: Notice;
   /** 상대 시각(`3시간 전`) 계산에 쓰는 현재 시각(ms). */
   now: number;
   /** 목록과 상단 띠의 숫자를 처음부터 다시 불러온다. */
@@ -25,25 +26,25 @@ export interface ListScreen {
 
 /** 목록 화면의 컨트롤러. 화면(뷰)은 이 훅이 주는 값과 동작만 쓴다. */
 export function useListScreen({ shown }: Options): ListScreen {
-  const [notice, setNotice] = useState('');
+  const { notice, announce, clear: clearNotice } = useNotice();
   const { collector, refresh: refreshCollector } = useCollectorStatus();
 
-  const list = useItemList({ announce: setNotice });
+  const list = useItemList({ announce });
   const { addItem, reload: reloadList, refresh: refreshList } = list;
 
   const handleRegistered = useCallback(
     (item: Item) => {
       addItem(item);
-      setNotice(`상품을 등록했습니다: ${item.name}`);
+      announce(`상품을 등록했습니다: ${item.name}`);
     },
-    [addItem],
+    [addItem, announce],
   );
 
   // 검색과 실패한 등록도 샵 요청을 쓸 수 있으므로 끝나면 요청 수를 다시 읽는다.
   const registration = useRegistration({
     onRegistered: handleRegistered,
     onSettled: refreshCollector,
-    announce: setNotice,
+    announce,
   });
 
   const reload = useCallback(() => {
@@ -58,6 +59,8 @@ export function useListScreen({ shown }: Options): ListScreen {
     const justOpened = opening.current;
     opening.current = false;
     if (!shown) {
+      // 숨은 동안 남아 있던 문장을 다시 보일 때 읽지 않게 치운다.
+      clearNotice();
       return;
     }
     // 화면을 처음 열 때는 목록과 요청 수를 이미 읽고 있다.
@@ -73,7 +76,7 @@ export function useListScreen({ shown }: Options): ListScreen {
     };
     document.addEventListener('visibilitychange', handleVisibility);
     return () => document.removeEventListener('visibilitychange', handleVisibility);
-  }, [shown, refreshList, refreshCollector]);
+  }, [shown, refreshList, refreshCollector, clearNotice]);
 
   const now = useNow();
 

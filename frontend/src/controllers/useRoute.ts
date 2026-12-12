@@ -4,6 +4,8 @@ import { pathOfPlace, placeFromPath, type Place } from '../models/route';
 export interface Route {
   /** 지금 보여 줄 곳. */
   place: Place;
+  /** 도구 안에서 화면을 옮겨 왔는지. 주소로 바로 열었거나 새로 고친 첫 화면이면 false다. */
+  moved: boolean;
   /** 화면을 옮긴다. 주소가 바뀌고 브라우저의 뒤로 가기에 남는다. */
   go: (place: Place) => void;
 }
@@ -11,10 +13,14 @@ export interface Route {
 /** 주소와 화면을 맞춘다. 화면이 셋뿐이라 라우터 라이브러리 없이 브라우저 기능만 쓴다. */
 export function useRoute(): Route {
   const [place, setPlace] = useState<Place>(() => placeFromPath(window.location.pathname));
+  const [moved, setMoved] = useState(false);
 
   useEffect(() => {
     // 뒤로 가기와 앞으로 가기.
-    const handlePop = () => setPlace(placeFromPath(window.location.pathname));
+    const handlePop = () => {
+      setPlace(placeFromPath(window.location.pathname));
+      setMoved(true);
+    };
     window.addEventListener('popstate', handlePop);
     return () => window.removeEventListener('popstate', handlePop);
   }, []);
@@ -26,7 +32,8 @@ export function useRoute(): Route {
       window.scrollTo(0, 0);
     }
     setPlace(next);
+    setMoved(true);
   }, []);
 
-  return { place, go };
+  return { place, moved, go };
 }

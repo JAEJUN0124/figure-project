@@ -1,3 +1,4 @@
+import type { Ref } from 'react';
 import { DATA_STATUS_LABELS } from '../../models/labels';
 import { priceChange } from '../../models/priceChange';
 import type { Item } from '../../models/types';
@@ -11,6 +12,8 @@ interface Props {
   item: Item;
   /** 상품명 요소의 id. 본문의 상태 메뉴가 대상을 가리킬 때 쓴다. */
   nameId: string;
+  /** 상품명 제목. 다른 화면에서 옮겨 왔을 때 초점을 여기로 옮긴다. */
+  nameRef: Ref<HTMLHeadingElement>;
   /** 상대 시각 계산에 쓰는 현재 시각(ms). */
   now: number;
   /** 서버 응답을 기다리는 중. */
@@ -45,7 +48,16 @@ function CurrentPrice({ item }: { item: Item }) {
  * 상세 화면의 상단 띠: 상품 이미지, 상품명과 이름 수정·샵 링크, 현재가와 등록 때 대비 변동,
  * 그 아래에 등록 때의 가격, 최저가, 마지막 수집 시각. 보유 상품은 적어 둔 구매금액도 보여 준다.
  */
-export function DetailBand({ item, nameId, now, saving, error, onRename, onDismissError }: Props) {
+export function DetailBand({
+  item,
+  nameId,
+  nameRef,
+  now,
+  saving,
+  error,
+  onRename,
+  onDismissError,
+}: Props) {
   const dataAlert = DATA_STATUS_LABELS[item.data_status];
   // 구매 기록은 상태가 보유일 때만 적고 고칠 수 있다. 다른 상태로 옮긴 상품의 기록은 보여 주지 않는다.
   const purchasePrice = item.status === 'owned' ? item.purchase_price : null;
@@ -66,7 +78,8 @@ export function DetailBand({ item, nameId, now, saving, error, onRename, onDismi
           onRename={onRename}
           onDismissError={onDismissError}
         >
-          <h2 id={nameId} className="name__text">
+          {/* 눌러서 닿는 요소는 아니고, 화면을 옮겨 왔을 때만 초점을 받는다. */}
+          <h2 ref={nameRef} id={nameId} className="name__text" tabIndex={-1}>
             {item.name}
           </h2>
         </ItemName>

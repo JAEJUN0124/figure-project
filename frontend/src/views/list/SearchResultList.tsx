@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import type { SearchHit, SearchResults } from '../../models/types';
+import { focusIfLostSoon } from '../common/focus';
 import { formatAmount, formatResultCount } from '../common/format';
 import { Thumbnail } from '../common/Thumbnail';
 
@@ -27,12 +28,7 @@ export function SearchResultList({ search, addingNo, locked, onAdd, onClose }: P
     const added = await onAdd(hit);
     if (added) {
       // 등록한 줄의 버튼은 `등록됨` 글자로 바뀌어 사라진다. 초점을 잃었으면 닫기 버튼으로 옮긴다.
-      requestAnimationFrame(() => {
-        const active = document.activeElement;
-        if (active === null || active === document.body) {
-          closeRef.current?.focus();
-        }
-      });
+      focusIfLostSoon(() => closeRef.current);
     }
   };
 

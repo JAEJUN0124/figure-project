@@ -1,13 +1,16 @@
 import { useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
-  caretAfterDigits,
-  countDigits,
-  formatAmountInput,
+  amountDigits,
+  amountEditKind,
+  editAmountInput,
   initialPurchaseInput,
   PURCHASE_DATE_MIN,
+  recordedPurchaseInput,
+  type PurchaseField,
   type PurchaseInput,
 } from '../../models/purchase';
 import type { Item } from '../../models/types';
+import { focusIfLostSoon } from '../common/focus';
 
 interface Props {
   item: Item;
@@ -17,6 +20,8 @@ interface Props {
   saving: boolean;
   /** 입력칸 아래에 보여 줄 실패 이유. */
   error: string | null;
+  /** 규칙에 맞지 않는 값이 든 입력칸. 서버나 연결의 문제로 실패했으면 null. */
+  errorField: PurchaseField | null;
   /** 구매 기록을 저장한다. 성공하면 true. */
   onSave: (input: PurchaseInput) => Promise<boolean>;
   /** 값을 고치기 시작하면 실패 이유를 지운다. */
@@ -34,36 +39,43 @@ function recordKey(item: Item): string {
 
 /**
  * 구매 기록 (docs/screens.md 3.2): 구매금액과 구매일 입력칸, `저장` 버튼. 상태가 보유일 때만 놓인다.
- * 적어 둔 기록이 없으면 마지막으로 수집한 가격과 오늘이 미리 들어 있고, `저장`을 눌러야 기록된다.
- * 구매금액을 비우고 저장하면 기록을 지운다.
+ * 처음 놓일 때 적어 둔 기록이 없으면 마지막으로 수집한 가격과 오늘이 미리 들어 있고, `저장`을 눌러야
+ * 기록된다. 구매금액을 비우고 저장하면 기록을 지우고, 지운 뒤에는 두 입력칸을 비워 둔다.
  */
-export function PurchaseForm({ item, today, saving, error, onSave, onDismissError }: Props) {
+export function PurchaseForm({
+  item,
+  today,
+  saving,
+  error,
+  errorField,
+  onSave,
+  onDismissError,
+}: Props) {
   const [input, setInput] = useState(() => initialPurchaseInput(item, today));
   const [shownRecord, setShownRecord] = useState(() => recordKey(item));
   const [submitting, setSubmitting] = useState(false);
   const amountRef = useRef<HTMLInputElement>(null);
   const dateRef = useRef<HTMLInputElement>(null);
   const submitRef = useRef<HTMLButtonElement>(null);
-  /** 금액을 고쳐 적은 뒤 커서 앞에 두어야 할 숫자의 수. 고친 직후에만 값이 있다. */
-  const caretDigits = useRef<number | null>(null);
+  /** 금액을 고쳐 적은 뒤 커서를 둘 자리. 고친 직후에만 값이 있다. */
+  const pendingCaret = useRef<number | null>(null);
 
-  // 저장된 기록이 바뀌면(저장, 지우기, 다른 창에서의 수정) 입력칸을 그 값으로 다시 채운다.
+  // 저장된 기록이 바뀌면(저장, 지우기, 다른 창에서의 수정) 입력칸을 그 기록대로 맞춘다.
+  // 기록을 지웠으면 비워 둔다. 가격과 오늘을 다시 채우면 지워지지 않은 것처럼 보인다.
   const currentRecord = recordKey(item);
   if (shownRecord !== currentRecord) {
     setShownRecord(currentRecord);
-    setInput(initialPurchaseInput(item, today));
+    setInput(recordedPurchaseInput(item));
   }
 
   // 천 단위로 끊어 다시 적으면 커서가 끝으로 튄다. 치던 자리로 돌려놓는다.
   useLayoutEffect(() => {
-    const digits = caretDigits.current;
-    const element = amountRef.current;
-    if (digits === null || element === null) {
+    const position = pendingCaret.current;
+    if (position === null) {
       return;
     }
-    caretDigits.current = null;
-    const position = caretAfterDigits(element.value, digits);
-    element.setSelectionRange(position, position);
+    pendingCaret.current = null;
+    amountRef.current?.setSelectionRange(position, position);
   });
 
   const dismissError = () => {
@@ -75,8 +87,11 @@ export function PurchaseForm({ item, today, saving, error, onSave, onDismissErro
   // 길이를 막지 않는다. 붙여 넣은 값을 잘라 다른 금액으로 만들지 않고, 너무 큰 금액은 저장할 때 알린다.
   const handleAmountChange = (event: ChangeEvent<HTMLInputElement>) => {
     const { value, selectionStart } = event.target;
-    caretDigits.current = countDigits(value.slice(0, selectionStart ?? value.length));
-    setInput((current) => ({ ...current, amount: formatAmountInput(value) }));
+    // 쉼표만 지웠는지, 점을 직접 쳤는지는 브라우저가 알려 주는 입력 종류로 가린다.
+    const kind = amountEditKind((event.nativeEvent as Partial<InputEvent>).inputType);
+    const edit = editAmountInput(input.amount, value, selectionStart ?? value.length, kind);
+    pendingCaret.current = edit.caret;
+    setInput((current) => ({ ...current, amount: edit.value }));
     dismissError();
   };
 
@@ -94,15 +109,14 @@ export function PurchaseForm({ item, today, saving, error, onSave, onDismissErro
     setSubmitting(true);
     // 날짜를 치다 만 값은 입력칸이 빈 값으로 알려 준다. 빈 날짜로 저장하지 않게 따로 전한다.
     const dateUnreadable = dateRef.current?.validity.badInput === true;
-    await onSave({ ...input, dateUnreadable });
+    const saved = await onSave({ ...input, dateUnreadable });
     setSubmitting(false);
+    // 구매금액을 비우고 저장한 것은 기록을 지운 것이다. 미리 넣어 둔 날짜가 남아 있어도 함께 비운다.
+    if (saved && amountDigits(input.amount) === '') {
+      setInput({ amount: '', date: '' });
+    }
     // 기다리는 동안 버튼이 비활성이라 버튼에 있던 초점이 사라진다. 잃었으면 버튼으로 돌려놓는다.
-    requestAnimationFrame(() => {
-      const active = document.activeElement;
-      if (active === null || active === document.body) {
-        submitRef.current?.focus();
-      }
-    });
+    focusIfLostSoon(() => submitRef.current);
   };
 
   return (
@@ -120,8 +134,8 @@ export function PurchaseForm({ item, today, saving, error, onSave, onDismissErro
             inputMode="numeric"
             value={input.amount}
             onChange={handleAmountChange}
-            aria-invalid={error !== null}
-            aria-describedby={error !== null ? ERROR_ID : undefined}
+            aria-invalid={errorField === 'amount'}
+            aria-describedby={errorField === 'amount' ? ERROR_ID : undefined}
             autoComplete="off"
             enterKeyHint="done"
           />
@@ -139,8 +153,8 @@ export function PurchaseForm({ item, today, saving, error, onSave, onDismissErro
             min={PURCHASE_DATE_MIN}
             max={today}
             onChange={handleDateChange}
-            aria-invalid={error !== null}
-            aria-describedby={error !== null ? ERROR_ID : undefined}
+            aria-invalid={errorField === 'date'}
+            aria-describedby={errorField === 'date' ? ERROR_ID : undefined}
           />
         </div>
         <button ref={submitRef} className="button-dark" type="submit" disabled={saving}>

@@ -19,24 +19,38 @@ export function localDateString(time: number): string {
   return `${year}-${month}-${day}`;
 }
 
-/** 글자에서 숫자만 남긴다. 전각 숫자는 보통 숫자로 바꾼다. */
-function onlyDigits(text: string): string {
-  return text.normalize('NFKC').replace(/\D/g, '');
+/**
+ * 글자에서 금액으로 볼 숫자만 남긴다. 전각 글자는 보통 글자로 바꾸고, 소수점부터는 버린다.
+ * `330,000.00`을 붙여 넣어도 금액이 100배가 되지 않는다.
+ */
+function keptDigits(text: string): string {
+  const [whole = ''] = text.normalize('NFKC').split('.');
+  return whole.replace(/\D/g, '');
 }
 
-/** 글자에 든 숫자의 수. */
+/** 앞에 붙은 0을 뺀다. `0` 하나는 둔다. */
+function withoutLeadingZeros(digits: string): string {
+  return digits.replace(/^0+(?=\d)/, '');
+}
+
+/** 숫자를 천 단위로 끊는다. `330000` → `330,000`. */
+function groupThousands(digits: string): string {
+  return digits.replace(/\B(?=(\d{3})+$)/g, ',');
+}
+
+/** 글자에 든, 금액으로 볼 숫자의 수. */
 export function countDigits(text: string): number {
-  return onlyDigits(text).length;
+  return keptDigits(text).length;
 }
 
-/** 적은 글자에서 숫자만 남기고, 앞에 붙은 0은 뺀다(`0` 하나는 둔다). */
+/** 적은 글자에서 금액으로 볼 숫자만 남기고, 앞에 붙은 0은 뺀다(`0` 하나는 둔다). */
 export function amountDigits(text: string): string {
-  return onlyDigits(text).replace(/^0+(?=\d)/, '');
+  return withoutLeadingZeros(keptDigits(text));
 }
 
 /** 구매금액 입력칸에 보여 줄 값: 숫자만 남기고 천 단위로 끊는다. `330000` → `330,000`. */
 export function formatAmountInput(text: string): string {
-  return amountDigits(text).replace(/\B(?=(\d{3})+$)/g, ',');
+  return groupThousands(amountDigits(text));
 }
 
 /**
@@ -57,6 +71,74 @@ export function caretAfterDigits(formatted: string, digitsBefore: number): numbe
     }
   }
   return formatted.length;
+}
+
+/**
+ * 구매금액 입력칸을 고친 방법. 브라우저가 알려 주는 입력 종류에서 가려 낸다.
+ * - type: 글자를 쳤다
+ * - backspace, delete: 커서의 앞이나 뒤 한 글자를 지웠다
+ * - other: 붙여 넣기, 잘라 내기 등 그 밖의 것
+ */
+export type AmountEditKind = 'type' | 'backspace' | 'delete' | 'other';
+
+/** 브라우저의 입력 종류(`InputEvent.inputType`)를 고친 방법으로 바꾼다. */
+export function amountEditKind(inputType: string | undefined): AmountEditKind {
+  switch (inputType) {
+    case 'insertText':
+      return 'type';
+    case 'deleteContentBackward':
+      return 'backspace';
+    case 'deleteContentForward':
+      return 'delete';
+    default:
+      return 'other';
+  }
+}
+
+/** 고친 뒤 입력칸에 보여 줄 값과 커서를 둘 자리. */
+export interface AmountEdit {
+  value: string;
+  caret: number;
+}
+
+/**
+ * 구매금액 입력칸의 글자가 바뀌었을 때 보여 줄 값과 커서 자리를 정한다.
+ * `previous`는 고치기 전에 보이던 값, `typed`는 지금 입력칸에 든 글자, `caret`은 그 안의 커서 자리다.
+ * - 숫자만 남기고 천 단위로 끊는다. 커서 앞의 숫자 수를 지켜, 커서가 끝으로 튀지 않는다.
+ * - 쉼표만 지웠으면 그 옆의 숫자를 대신 지운다. 그대로 두면 쉼표가 다시 생겨 아무 일도 없던 것처럼 보인다.
+ * - 직접 친 점은 다른 글자처럼 무시한다. 소수점부터 버리는 것은 붙여 넣은 값에만 한다.
+ */
+export function editAmountInput(
+  previous: string,
+  typed: string,
+  caret: number,
+  kind: AmountEditKind,
+): AmountEdit {
+  const clean = (text: string) =>
+    kind === 'type' ? text.normalize('NFKC').replace(/\./g, '') : text;
+  const kept = keptDigits(clean(typed));
+  let digits = withoutLeadingZeros(kept);
+  // 앞에서 뺀 0은 커서 앞의 숫자로 세지 않는다.
+  const dropped = kept.length - digits.length;
+  let digitsBefore = Math.max(0, countDigits(clean(typed.slice(0, caret))) - dropped);
+
+  const removedComma =
+    (kind === 'backspace' || kind === 'delete') &&
+    typed.length === previous.length - 1 &&
+    digits === amountDigits(previous);
+  if (removedComma) {
+    // Backspace는 쉼표 앞의 숫자를, Delete는 쉼표 뒤의 숫자를 지운다.
+    const index = kind === 'backspace' ? digitsBefore - 1 : digitsBefore;
+    if (index >= 0 && index < digits.length) {
+      digits = withoutLeadingZeros(digits.slice(0, index) + digits.slice(index + 1));
+      if (kind === 'backspace') {
+        digitsBefore -= 1;
+      }
+    }
+  }
+
+  const value = groupThousands(digits);
+  return { value, caret: caretAfterDigits(value, digitsBefore) };
 }
 
 /** 실제로 있는 날짜이고 2000-01-01부터 오늘까지인지. */
@@ -88,19 +170,31 @@ export interface PurchaseInput {
   dateUnreadable?: boolean;
 }
 
+/** 적어 둔 기록을 입력칸의 값으로 옮긴다. 없는 쪽은 비워 둔다. */
+export function recordedPurchaseInput(
+  item: Pick<Item, 'purchase_price' | 'purchase_date'>,
+): PurchaseInput {
+  return {
+    amount: item.purchase_price === null ? '' : formatAmountInput(String(item.purchase_price)),
+    date: item.purchase_date ?? '',
+  };
+}
+
 /**
- * 입력칸에 처음 넣어 둘 값. 적어 둔 기록이 없으면 마지막으로 수집한 가격과 오늘을 미리 넣는다.
- * 미리 넣은 값은 `저장`을 눌러야 기록된다.
+ * 입력칸이 처음 놓일 때(화면을 열었을 때, 상태를 보유로 바꿨을 때) 넣어 둘 값.
+ * 적어 둔 기록이 없으면 마지막으로 수집한 가격과 오늘을 미리 넣는다. 미리 넣은 값은 `저장`을 눌러야 기록된다.
+ * 기록을 지운 뒤에는 이것을 쓰지 않고 비워 둔다. 다시 채우면 지워지지 않은 것처럼 보인다.
  */
 export function initialPurchaseInput(
   item: Pick<Item, 'price' | 'purchase_price' | 'purchase_date'>,
   today: string,
 ): PurchaseInput {
-  const recorded = item.purchase_price !== null || item.purchase_date !== null;
-  const amount = recorded ? item.purchase_price : item.price;
+  if (item.purchase_price !== null || item.purchase_date !== null) {
+    return recordedPurchaseInput(item);
+  }
   return {
-    amount: amount === null ? '' : formatAmountInput(String(amount)),
-    date: recorded ? (item.purchase_date ?? '') : today,
+    amount: item.price === null ? '' : formatAmountInput(String(item.price)),
+    date: today,
   };
 }
 
@@ -110,11 +204,17 @@ export interface PurchasePatch {
   purchase_date: string | null;
 }
 
-export type PurchaseParse = { ok: true; patch: PurchasePatch } | { ok: false; message: string };
+/** 규칙에 맞지 않는 값이 든 입력칸. */
+export type PurchaseField = 'amount' | 'date';
+
+export type PurchaseParse =
+  | { ok: true; patch: PurchasePatch }
+  | { ok: false; field: PurchaseField; message: string };
 
 /**
  * 입력칸의 값으로 저장할 값을 만든다. 구매금액을 비웠으면 기록을 지우는 값(둘 다 null)이다.
- * 규칙에 맞지 않으면 입력칸 아래에 보여 줄 이유를 돌려준다. `today`는 오늘 날짜(`2026-12-13`)다.
+ * 규칙에 맞지 않으면 어느 입력칸인지와 그 아래에 보여 줄 이유를 돌려준다.
+ * `today`는 오늘 날짜(`2026-12-13`)다.
  */
 export function parsePurchaseInput(input: PurchaseInput, today: string): PurchaseParse {
   const digits = amountDigits(input.amount);
@@ -123,11 +223,15 @@ export function parsePurchaseInput(input: PurchaseInput, today: string): Purchas
   }
   // 자릿수를 먼저 본다. 아주 긴 숫자는 수로 바꾸면 정확하지 않다.
   if (digits.length > String(PURCHASE_PRICE_MAX).length || Number(digits) > PURCHASE_PRICE_MAX) {
-    return { ok: false, message: '구매금액은 1억 원까지 넣을 수 있습니다.' };
+    return { ok: false, field: 'amount', message: '구매금액은 1억 원까지 넣을 수 있습니다.' };
   }
   const date = input.date.trim();
   if (input.dateUnreadable === true || (date !== '' && !isDateInRange(date, today))) {
-    return { ok: false, message: '구매일은 2000년 1월 1일부터 오늘까지 넣을 수 있습니다.' };
+    return {
+      ok: false,
+      field: 'date',
+      message: '구매일은 2000년 1월 1일부터 오늘까지 넣을 수 있습니다.',
+    };
   }
   return {
     ok: true,

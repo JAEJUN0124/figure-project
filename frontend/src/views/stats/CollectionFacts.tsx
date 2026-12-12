@@ -2,6 +2,7 @@ import { useRef, type ReactNode } from 'react';
 import type { CollectorResume } from '../../controllers/useStatsScreen';
 import type { Stats } from '../../models/types';
 import { FetchedTime } from '../common/FetchedTime';
+import { focusIfLostSoon } from '../common/focus';
 import { formatAttention } from '../common/format';
 
 interface Props {
@@ -38,12 +39,7 @@ export function CollectionFacts({ collection, now, resume }: Props) {
     const resumed = await resume.run();
     if (resumed) {
       // 풀리면 버튼이 사라진다. 초점을 잃었으면 구역 제목으로 옮긴다.
-      requestAnimationFrame(() => {
-        const active = document.activeElement;
-        if (active === null || active === document.body) {
-          titleRef.current?.focus();
-        }
-      });
+      focusIfLostSoon(() => titleRef.current);
     }
   };
 

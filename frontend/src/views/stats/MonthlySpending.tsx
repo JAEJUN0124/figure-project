@@ -1,5 +1,5 @@
 import type { SpendingByYear } from '../../controllers/useStatsScreen';
-import { buildSpendingChart, spendingRows } from '../../models/spendingChart';
+import { buildSpendingChart, hasSpending, spendingRows } from '../../models/spendingChart';
 import type { YearSpending } from '../../models/types';
 import { formatAmount, formatSpendingSummary } from '../common/format';
 import { TextFilters } from '../common/TextFilters';
@@ -108,12 +108,12 @@ export function MonthlySpending({ spending, loading }: Props) {
   const [ref, width] = useElementWidth<HTMLDivElement>();
   const { years, selected } = spending;
 
-  let content;
+  let content = null;
   if (loading) {
     content = <span className="spending__skeleton" aria-hidden="true" />;
   } else if (selected === null) {
     content = <p className="quiet">구매 기록이 없습니다</p>;
-  } else {
+  } else if (hasSpending(selected.months)) {
     content = (
       <>
         <div className="spending__bars">
@@ -157,7 +157,8 @@ export function MonthlySpending({ spending, loading }: Props) {
       ) : (
         title
       )}
-      <div ref={ref} className="spending__chart">
+      {/* 0원으로 적은 구매뿐인 해는 위의 합계(`0원 · 1개`)만 보여 준다. 빈 가로선과 빈 목록은 그리지 않는다. */}
+      <div ref={ref} className="spending__chart" hidden={content === null}>
         {content}
       </div>
     </section>

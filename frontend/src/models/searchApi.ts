@@ -1,19 +1,17 @@
-import { isRecord, requestJson } from './apiClient';
+import { requestJson } from './apiClient';
 import { ApiError } from './apiError';
+import { isBoolean, isNullable, isNumber, isRecord, isString } from './guards';
 import type { SearchHit, SearchResults } from './types';
-
-const isString = (v: unknown): v is string => typeof v === 'string';
-const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 function parseHit(value: unknown): SearchHit {
   if (
     isRecord(value) &&
     isNumber(value.product_no) &&
     isString(value.name) &&
-    (value.image_url === null || isString(value.image_url)) &&
-    (value.price === null || isNumber(value.price)) &&
+    isNullable(value.image_url, isString) &&
+    isNullable(value.price, isNumber) &&
     isString(value.shop_url) &&
-    typeof value.registered === 'boolean'
+    isBoolean(value.registered)
   ) {
     return {
       product_no: value.product_no,
@@ -33,7 +31,7 @@ export async function searchProducts(keyword: string): Promise<SearchResults> {
   if (
     isRecord(body) &&
     isString(body.keyword) &&
-    (body.total === null || isNumber(body.total)) &&
+    isNullable(body.total, isNumber) &&
     Array.isArray(body.results)
   ) {
     return {

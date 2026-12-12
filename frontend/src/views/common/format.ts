@@ -125,7 +125,8 @@ export function formatLongDate(year: number, month: number, day: number): string
 
 /**
  * 월별 지출 그래프를 글로 옮긴 것: `2026년 월별 구매금액. 3월 189,000원, 6월 248,000원`.
- * 구매가 있는 달만 1월부터 차례로 적는다. `months`는 1월부터 12월까지의 구매금액이다.
+ * 구매금액이 있는 달만 1월부터 차례로 적는다. `months`는 1월부터 12월까지의 구매금액이다.
+ * 금액이 있는 달이 없으면 제목만 적는다. 그런 해는 그래프를 그리지 않으므로 화면에서는 쓰이지 않는다.
  */
 export function formatSpendingSummary(year: number, months: readonly number[]): string {
   const parts: string[] = [];
@@ -135,5 +136,5 @@ export function formatSpendingSummary(year: number, months: readonly number[]): 
     }
   });
   const title = `${year}년 월별 구매금액`;
-  return parts.length === 0 ? `${title}. 구매 없음` : `${title}. ${parts.join(', ')}`;
+  return parts.length === 0 ? title : `${title}. ${parts.join(', ')}`;
 }

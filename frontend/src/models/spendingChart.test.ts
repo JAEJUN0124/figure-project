@@ -1,9 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { buildSpendingChart, spendingRows } from './spendingChart';
+import { buildSpendingChart, hasSpending, spendingRows } from './spendingChart';
 
 /** 목업 보드 6의 2026년: 3월, 6월, 9월, 10월, 11월에 구매가 있다. */
 const MOCKUP = [0, 0, 189000, 0, 0, 248000, 0, 0, 399000, 259000, 744000, 0];
 const NONE = new Array<number>(12).fill(0);
+
+describe('hasSpending', () => {
+  it('구매금액이 있는 달이 하나라도 있으면 그릴 것이 있다', () => {
+    expect(hasSpending(MOCKUP)).toBe(true);
+    expect(hasSpending([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])).toBe(true);
+  });
+
+  it('0원으로 적은 구매뿐인 해는 그릴 것이 없다', () => {
+    expect(hasSpending(NONE)).toBe(false);
+    expect(hasSpending([])).toBe(false);
+  });
+});
 
 describe('buildSpendingChart', () => {
   it('목업의 치수대로 열두 달의 칸을 나눈다', () => {
@@ -182,6 +194,49 @@ describe('buildSpendingChart', () => {
 
     expect(chart.months[2]?.amountY).toBe(198);
     expect(chart.months[4]?.amountY).toBe(198);
+  });
+
+  it('넓은 자리에서는 옆 달의 막대가 더 높아도 금액을 올리지 않는다', () => {
+    const months = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1000000, 2000000, 0];
+    const chart = buildSpendingChart(months, 960);
+
+    expect(chart.months[9]?.amountY).toBe(138);
+    expect(chart.months[10]?.amountY).toBe(18);
+    expect(chart.height).toBe(320);
+  });
+
+  it('칸이 좁아 금액이 옆 달의 더 높은 막대에 걸치면 그 막대 위로 올린다', () => {
+    // 10월의 `1,000,000`이 11월의 막대에 걸친다. 11월의 막대 위로 올리면 11월의 금액과 같은 줄이라
+    // 11월의 금액이 다시 한 줄 올라가고, 위로 넘친 12px만큼 전체가 내려간다.
+    const months = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1000000, 2000000, 0];
+    const chart = buildSpendingChart(months, 536);
+
+    expect(chart.height).toBe(332);
+    expect(chart.months[9]?.bar).toMatchObject({ y: 160, height: 120 });
+    expect(chart.months[10]?.bar).toMatchObject({ y: 40, height: 240 });
+    expect(chart.months[9]?.amountY).toBe(30);
+    expect(chart.months[10]?.amountY).toBe(14);
+  });
+
+  it('앞 달의 막대가 더 높을 때도 그 막대 위로 올린다', () => {
+    const months = [0, 0, 0, 0, 0, 0, 0, 0, 0, 2000000, 1000000, 0];
+    const chart = buildSpendingChart(months, 536);
+
+    // 10월의 금액은 제자리(막대 위 10px), 11월의 금액은 10월의 막대 위로 가서 한 줄 더 올라간다.
+    // 위로 넘친 12px만큼 전체가 내려간다.
+    expect(chart.height).toBe(332);
+    expect(chart.months[9]?.bar?.y).toBe(40);
+    expect(chart.months[9]?.amountY).toBe(30);
+    expect(chart.months[10]?.amountY).toBe(14);
+  });
+
+  it('옆 달의 막대가 금액보다 낮으면 걸쳐도 그대로 둔다', () => {
+    const months = [0, 0, 0, 0, 0, 0, 0, 0, 0, 2000000, 300000, 0];
+    const chart = buildSpendingChart(months, 536);
+
+    // 10월의 `2,000,000`은 11월의 낮은 막대 위를 지나간다.
+    expect(chart.months[9]?.amountY).toBe(18);
+    expect(chart.height).toBe(320);
   });
 
   it('올린 금액이 위로 넘치면 그만큼 전체를 내리고 그림을 키운다', () => {

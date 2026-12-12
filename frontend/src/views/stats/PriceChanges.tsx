@@ -16,7 +16,7 @@ interface Props {
   /** 상대 시각 계산에 쓰는 현재 시각(ms). */
   now: number;
   /** 상품명을 눌렀을 때 상세 화면으로 옮긴다. */
-  onOpenItem: (itemId: number) => void;
+  onOpenItem: (itemId: number, link: HTMLElement) => void;
 }
 
 const TITLE_ID = 'price-changes-title';
@@ -37,7 +37,7 @@ function ChangeRow({
 }: {
   item: Item;
   now: number;
-  onOpenItem: (itemId: number) => void;
+  onOpenItem: (itemId: number, link: HTMLElement) => void;
 }) {
   const soldOut = item.sold_out === true;
   const change = priceChange(item);

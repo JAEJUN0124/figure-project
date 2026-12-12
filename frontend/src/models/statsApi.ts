@@ -1,10 +1,8 @@
-import { isRecord, requestJson } from './apiClient';
+import { requestJson } from './apiClient';
 import { ApiError } from './apiError';
+import { isBoolean, isNullable, isNumber, isRecord, isString } from './guards';
 import { parseItem } from './itemsApi';
 import type { Stats, StatusTotal, YearSpending } from './types';
-
-const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-const isBoolean = (v: unknown): v is boolean => typeof v === 'boolean';
 
 function parseTotal(value: unknown): StatusTotal {
   if (isRecord(value) && isNumber(value.count) && isNumber(value.amount)) {
@@ -60,7 +58,7 @@ export async function fetchStats(): Promise<Stats> {
       isBoolean(collection.halted) &&
       isNumber(collection.stale_count) &&
       isNumber(collection.failed_count) &&
-      (collection.last_fetched_at === null || typeof collection.last_fetched_at === 'string')
+      isNullable(collection.last_fetched_at, isString)
     ) {
       return {
         wanted: {

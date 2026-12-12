@@ -8,14 +8,14 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { CheckIcon, ChevronDownIcon } from './icons';
+import { placeMenu, type MenuPlacement } from './menuPlacement';
 
 export interface SelectMenuOption<T extends string> {
   value: T;
   label: string;
 }
 
-/** 버튼과 메뉴 사이의 간격(px). base.css의 `.menu__list` 위치와 같다. */
-const MENU_GAP = 4;
+const DEFAULT_PLACEMENT: MenuPlacement = { up: false, end: false };
 
 interface Props<T extends string> {
   /** 고르는 것의 이름. 예: 상태 */
@@ -42,7 +42,7 @@ export function SelectMenu<T extends string>({
 }: Props<T>) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [opensUp, setOpensUp] = useState(false);
+  const [placement, setPlacement] = useState(DEFAULT_PLACEMENT);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -54,16 +54,21 @@ export function SelectMenu<T extends string>({
   const selected = options[selectedIndex];
   const lastIndex = options.length - 1;
 
-  // 아래에 자리가 모자라고 위에 자리가 있으면 위로 편다. 화면 맨 아랫줄에서 메뉴가 문서를 늘리지 않게 한다.
+  // 열 때마다 버튼의 자리를 재서, 메뉴가 화면 아래나 오른쪽으로 넘치지 않는 쪽으로 편다.
   useLayoutEffect(() => {
     const list = listRef.current;
     const button = buttonRef.current;
     if (!open || list === null || button === null) {
       return;
     }
-    const rect = button.getBoundingClientRect();
-    const needed = list.offsetHeight + MENU_GAP;
-    setOpensUp(window.innerHeight - rect.bottom < needed && rect.top >= needed);
+    setPlacement(
+      placeMenu(
+        button.getBoundingClientRect(),
+        { width: list.offsetWidth, height: list.offsetHeight },
+        // 세로 스크롤바의 자리는 화면 너비에서 뺀다.
+        { width: document.documentElement.clientWidth, height: window.innerHeight },
+      ),
+    );
   }, [open]);
 
   useEffect(() => {
@@ -167,7 +172,9 @@ export function SelectMenu<T extends string>({
         <ul
           ref={listRef}
           id={listId}
-          className={opensUp ? 'menu__list menu__list--up' : 'menu__list'}
+          className={`menu__list${placement.up ? ' menu__list--up' : ''}${
+            placement.end ? ' menu__list--end' : ''
+          }`}
           role="listbox"
           tabIndex={-1}
           aria-label={label}

@@ -1,65 +1,4 @@
-/* 화면 이동 토글과 통계 화면. */
-
-/* --- 화면 이동 토글: 화면 아래 가운데에 떠 있는 검은 바 --- */
-
-/* 가운데 정렬에 transform을 쓰지 않는다. 화면 배율에 따라 글자가 반 픽셀에 걸려 흐려진다. */
-.screen-toggle {
-  position: fixed;
-  z-index: 5; /* 본문 위, 고르기 메뉴(10) 아래 */
-  right: 0;
-  bottom: var(--toggle-bottom);
-  left: 0;
-  display: flex;
-  gap: 4px;
-  width: fit-content;
-  margin: 0 auto;
-  padding: 4px;
-  border-radius: 14px; /* 안쪽 칸의 반지름 + 여백 */
-  background: var(--black);
-  box-shadow: 0 10px 28px rgb(0 0 0 / 24%);
-}
-
-.screen-toggle__item {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 96px;
-  height: var(--hit);
-  padding: 0 24px;
-  border-radius: var(--radius);
-  color: var(--on-black-dim);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.screen-toggle__item:hover {
-  color: var(--white);
-}
-
-/* 상세 화면에서는 `목록`이 고른 칸이지만 지금 화면은 아니어서 값이 `page`가 아니다. */
-.screen-toggle__item[aria-current] {
-  background: var(--white);
-  color: var(--black);
-  font-weight: 700;
-}
-
-/* 바의 가장자리가 테두리를 자르지 않게 칸 안쪽에 그린다. */
-.screen-toggle__item:focus-visible {
-  outline: 2px solid var(--white);
-  outline-offset: -4px;
-}
-
-.screen-toggle__item[aria-current]:focus-visible {
-  outline-color: var(--black);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .screen-toggle__item {
-    transition:
-      color 120ms ease-out,
-      background-color 120ms ease-out;
-  }
-}
+/* 통계 화면: 상단 띠의 살 것과 산 것, 본문의 가격 변동, 월별 지출, 수집. */
 
 /* --- 상단 띠의 큰 숫자: 살 것과 산 것의 합계, 그 아래의 내역 --- */
 
@@ -475,9 +414,11 @@
   }
 
   /* 상태별 내역은 세 칸으로 나란히 놓고, 칸마다 이름표 아래에 값을 적는다. */
+  /* 아주 좁으면 이름표가 두 줄이 되는 칸이 있다. 칸을 아래로 맞춰 값이 한 줄에 서게 한다. */
   .hero__parts {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: end;
     gap: 12px;
     margin-top: 18px;
   }

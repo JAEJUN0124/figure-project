@@ -1,4 +1,5 @@
 import { ApiError } from './apiError';
+import { isRecord } from './guards';
 
 /**
  * 등록과 검색은 서버가 샵에 요청을 보내고, 앞선 요청이 밀려 있으면 그만큼 기다린다.
@@ -7,10 +8,6 @@ import { ApiError } from './apiError';
 export const REQUEST_TIMEOUT_MS = 90_000;
 
 type Method = 'GET' | 'POST' | 'PATCH';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 async function readJson(response: Response): Promise<unknown> {
   try {
@@ -68,5 +65,3 @@ export async function requestJson(method: Method, path: string, body?: unknown):
 
   return readJson(response);
 }
-
-export { isRecord };

@@ -1,19 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import {
   amountDigits,
+  amountEditKind,
   caretAfterDigits,
   countDigits,
+  editAmountInput,
   formatAmountInput,
   initialPurchaseInput,
   localDateString,
   parsePurchaseInput,
   PURCHASE_PRICE_MAX,
+  recordedPurchaseInput,
+  type AmountEditKind,
 } from './purchase';
 
 const TODAY = '2026-12-13';
 
 function message(result: ReturnType<typeof parsePurchaseInput>): string | null {
   return result.ok ? null : result.message;
+}
+
+function field(result: ReturnType<typeof parsePurchaseInput>): string | null {
+  return result.ok ? null : result.field;
 }
 
 describe('localDateString', () => {
@@ -32,7 +40,8 @@ describe('amountDigits', () => {
   it('숫자만 남긴다', () => {
     expect(amountDigits('330,000')).toBe('330000');
     expect(amountDigits(' 33만 원 ')).toBe('33');
-    expect(amountDigits('-1,000.5')).toBe('10005');
+    expect(amountDigits('₩330,000')).toBe('330000');
+    expect(amountDigits('-1,000')).toBe('1000');
     expect(amountDigits('abc')).toBe('');
     expect(amountDigits('')).toBe('');
   });
@@ -45,6 +54,20 @@ describe('amountDigits', () => {
 
   it('전각 숫자는 보통 숫자로 바꾼다', () => {
     expect(amountDigits('３３０，０００')).toBe('330000');
+  });
+
+  it('소수점부터는 버린다', () => {
+    expect(amountDigits('330,000.00')).toBe('330000');
+    expect(amountDigits('330000.5')).toBe('330000');
+    expect(amountDigits('-1,000.5')).toBe('1000');
+    expect(amountDigits('1.2.3')).toBe('1');
+    // 전각 점도 소수점이다.
+    expect(amountDigits('330,000．00')).toBe('330000');
+  });
+
+  it('소수점 앞에 숫자가 없으면 빈 값이다', () => {
+    expect(amountDigits('.5')).toBe('');
+    expect(amountDigits('.')).toBe('');
   });
 });
 
@@ -66,6 +89,12 @@ describe('formatAmountInput', () => {
     expect(formatAmountInput('')).toBe('');
     expect(formatAmountInput('원')).toBe('');
   });
+
+  it('소수점이 붙은 값을 붙여 넣어도 금액이 100배가 되지 않는다', () => {
+    expect(formatAmountInput('330,000.00')).toBe('330,000');
+    expect(formatAmountInput('₩330,000')).toBe('330,000');
+    expect(formatAmountInput('330000.5')).toBe('330,000');
+  });
 });
 
 describe('countDigits', () => {
@@ -74,6 +103,103 @@ describe('countDigits', () => {
     expect(countDigits('3a3')).toBe(2);
     expect(countDigits('３３')).toBe(2);
     expect(countDigits('')).toBe(0);
+  });
+
+  it('소수점 뒤의 숫자는 세지 않는다', () => {
+    expect(countDigits('330,000.00')).toBe(6);
+  });
+});
+
+describe('amountEditKind', () => {
+  it('브라우저의 입력 종류를 고친 방법으로 바꾼다', () => {
+    expect(amountEditKind('insertText')).toBe('type');
+    expect(amountEditKind('deleteContentBackward')).toBe('backspace');
+    expect(amountEditKind('deleteContentForward')).toBe('delete');
+  });
+
+  it('붙여 넣기와 알 수 없는 것은 그 밖의 것으로 본다', () => {
+    expect(amountEditKind('insertFromPaste')).toBe('other');
+    expect(amountEditKind('deleteByCut')).toBe('other');
+    expect(amountEditKind(undefined)).toBe('other');
+  });
+});
+
+describe('editAmountInput', () => {
+  /** `|`로 커서 자리를 표시한 글자를 값과 커서 자리로 나눈다. */
+  function at(marked: string): { text: string; caret: number } {
+    return { text: marked.replace('|', ''), caret: marked.indexOf('|') };
+  }
+
+  /** 결과를 다시 `|`로 표시한 글자로 적는다. */
+  function show(edit: { value: string; caret: number }): string {
+    return `${edit.value.slice(0, edit.caret)}|${edit.value.slice(edit.caret)}`;
+  }
+
+  function edit(previous: string, typedMarked: string, kind: AmountEditKind): string {
+    const typed = at(typedMarked);
+    return show(editAmountInput(previous, typed.text, typed.caret, kind));
+  }
+
+  it('끝에 숫자를 치면 천 단위로 끊고 커서를 끝에 둔다', () => {
+    expect(edit('', '3|', 'type')).toBe('3|');
+    expect(edit('330', '3300|', 'type')).toBe('3,300|');
+    expect(edit('33,000', '33,0000|', 'type')).toBe('330,000|');
+  });
+
+  it('가운데에 숫자를 쳐도 커서가 친 숫자 뒤에 남는다', () => {
+    expect(edit('330,000', '330,1|000', 'type')).toBe('3,301|,000');
+    expect(edit('330,000', '9|330,000', 'type')).toBe('9|,330,000');
+  });
+
+  it('숫자가 아닌 글자를 치면 값과 커서가 그대로다', () => {
+    expect(edit('330,000', '33a|0,000', 'type')).toBe('33|0,000');
+    expect(edit('330,000', '330,000원|', 'type')).toBe('330,000|');
+  });
+
+  it('직접 친 점은 무시한다. 뒤의 숫자를 버리지 않는다', () => {
+    expect(edit('330,000', '330.|,000', 'type')).toBe('330|,000');
+    expect(edit('330,000', '330,000.|', 'type')).toBe('330,000|');
+    expect(edit('330,000', '330．|,000', 'type')).toBe('330|,000');
+  });
+
+  it('붙여 넣은 값은 소수점부터 버린다', () => {
+    expect(edit('', '330,000.00|', 'other')).toBe('330,000|');
+    expect(edit('', '₩330,000|', 'other')).toBe('330,000|');
+    expect(edit('', '330000.5|', 'other')).toBe('330,000|');
+  });
+
+  it('숫자를 지우면 쉼표를 다시 맞추고 커서를 지운 자리에 둔다', () => {
+    expect(edit('330,000', '330,00|', 'backspace')).toBe('33,000|');
+    expect(edit('330,000', '33|,000', 'backspace')).toBe('33|,000');
+    expect(edit('330,000', '|30,000', 'delete')).toBe('|30,000');
+    expect(edit('1,234,567', '1,23|,567', 'backspace')).toBe('123|,567');
+  });
+
+  it('쉼표 앞에서 Delete를 누르면 쉼표 뒤의 숫자를 지운다', () => {
+    // `330|,000`에서 쉼표가 지워져 `330|000`이 됐다.
+    expect(edit('330,000', '330|000', 'delete')).toBe('33,0|00');
+    expect(edit('1,234,567', '1|234,567', 'delete')).toBe('1|34,567');
+    expect(edit('1,000', '1|000', 'delete')).toBe('1|00');
+  });
+
+  it('쉼표 바로 뒤에서 Backspace를 누르면 쉼표 앞의 숫자를 지운다', () => {
+    // `330,|000`에서 쉼표가 지워져 `330|000`이 됐다.
+    expect(edit('330,000', '330|000', 'backspace')).toBe('33|,000');
+    expect(edit('1,234,567', '1,234|567', 'backspace')).toBe('123|,567');
+    expect(edit('1,000', '1|000', 'backspace')).toBe('|0');
+  });
+
+  it('쉼표를 잘라 내거나 골라서 지운 것은 숫자를 건드리지 않는다', () => {
+    expect(edit('330,000', '330|000', 'other')).toBe('330|,000');
+  });
+
+  it('다 지우면 빈 값이다', () => {
+    expect(edit('3', '|', 'backspace')).toBe('|');
+    expect(edit('330,000', '|', 'other')).toBe('|');
+  });
+
+  it('앞에 0을 쳐도 값이 그대로이고 커서는 맨 앞이다', () => {
+    expect(edit('330,000', '0|330,000', 'type')).toBe('|330,000');
   });
 });
 
@@ -140,6 +266,17 @@ describe('initialPurchaseInput', () => {
         TODAY,
       ),
     ).toEqual({ amount: '', date: '2026-11-28' });
+  });
+
+  it('기록을 지운 뒤에 쓸 값은 미리 채우지 않고 비워 둔다', () => {
+    expect(recordedPurchaseInput({ purchase_price: null, purchase_date: null })).toEqual({
+      amount: '',
+      date: '',
+    });
+    expect(recordedPurchaseInput({ purchase_price: 330000, purchase_date: '2026-11-28' })).toEqual({
+      amount: '330,000',
+      date: '2026-11-28',
+    });
   });
 
   it('0원으로 적어 둔 기록도 기록이다', () => {
@@ -220,6 +357,20 @@ describe('parsePurchaseInput', () => {
   it('날짜를 치다 만 값은 빈 날짜로 저장하지 않고 이유를 돌려준다', () => {
     const result = parsePurchaseInput({ amount: '330,000', date: '', dateUnreadable: true }, TODAY);
     expect(result.ok).toBe(false);
+  });
+
+  it('어느 입력칸이 규칙에 맞지 않는지 함께 알려 준다', () => {
+    expect(field(parsePurchaseInput({ amount: '100,000,001', date: TODAY }, TODAY))).toBe('amount');
+    expect(field(parsePurchaseInput({ amount: '330,000', date: '2099-01-01' }, TODAY))).toBe(
+      'date',
+    );
+    expect(
+      field(parsePurchaseInput({ amount: '330,000', date: '', dateUnreadable: true }, TODAY)),
+    ).toBe('date');
+    // 둘 다 맞지 않으면 구매금액이 먼저다.
+    expect(field(parsePurchaseInput({ amount: '999,999,999', date: '2099-01-01' }, TODAY))).toBe(
+      'amount',
+    );
   });
 
   it('윤년의 2월 29일은 있는 날짜다', () => {

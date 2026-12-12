@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, toErrorMessage } from '../models/apiError';
+import { isLatestResponse, revisitAction } from '../models/freshness';
 import { fetchItemDetail, updateItem } from '../models/itemsApi';
 import { STATUS_LABELS } from '../models/labels';
 import type { ChartPeriod } from '../models/priceChart';
-import { localDateString, parsePurchaseInput, type PurchaseInput } from '../models/purchase';
+import {
+  localDateString,
+  parsePurchaseInput,
+  type PurchaseField,
+  type PurchaseInput,
+} from '../models/purchase';
 import {
   NAME_MAX_LENGTH,
   type Item,
@@ -11,6 +17,7 @@ import {
   type ItemPatch,
   type ItemStatus,
 } from '../models/types';
+import { useNotice, type Notice } from './useNotice';
 import { useNow } from './useNow';
 
 export type DetailLoad =
@@ -29,6 +36,8 @@ export type DetailErrorPlace = 'name' | 'controls' | 'purchase';
 export interface DetailError {
   place: DetailErrorPlace;
   message: string;
+  /** 구매 기록에서 규칙에 맞지 않는 입력칸. 서버나 연결의 문제면 없다. */
+  field?: PurchaseField;
 }
 
 export interface DetailScreen {
@@ -40,8 +49,8 @@ export interface DetailScreen {
   /** 서버 응답을 기다리는 중. */
   saving: boolean;
   error: DetailError | null;
-  /** 방금 끝난 동작의 결과. 화면 읽기 프로그램에 알리는 데 쓴다. */
-  notice: string;
+  /** 방금 끝난 동작의 결과. 같은 결과가 거듭 나와도(같은 값을 다시 저장) 매번 알린다. */
+  notice: Notice;
   setPeriod: (period: ChartPeriod) => void;
   /** 처음부터 다시 불러온다. */
   reload: () => void;
@@ -62,7 +71,7 @@ export function useItemDetail(itemId: number): DetailScreen {
   const [period, setPeriod] = useState<ChartPeriod>('all');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<DetailError | null>(null);
-  const [notice, setNotice] = useState('');
+  const { notice, announce } = useNotice();
   // 요청마다 순번을 매겨, 늦게 도착한 옛 응답이 새 값을 덮지 않게 한다. 수정도 순번을 올린다.
   const seq = useRef(0);
   const savingRef = useRef(false);
@@ -76,8 +85,8 @@ export function useItemDetail(itemId: number): DetailScreen {
   /** `quiet`이면 보이던 값을 그대로 두고 읽는다. 실패해도 앞의 값을 지우지 않는다. */
   const read = useCallback(
     (quiet: boolean) => {
-      // 조용히 읽는 것은 값이 보이고 있고 수정을 기다리지 않을 때만 한다.
-      if (quiet && (phaseRef.current !== 'ready' || savingRef.current)) {
+      // 조용히 읽는 것은 값이 보이고 있고 수정을 기다리지 않을 때만 한다 (models/freshness.ts).
+      if (quiet && revisitAction(phaseRef.current, savingRef.current) !== 'quiet') {
         return;
       }
       const current = ++seq.current;
@@ -86,12 +95,12 @@ export function useItemDetail(itemId: number): DetailScreen {
       }
       fetchItemDetail(itemId).then(
         (detail) => {
-          if (current === seq.current) {
+          if (isLatestResponse(current, seq.current)) {
             changeLoad({ phase: 'ready', detail });
           }
         },
         (caught) => {
-          if (current !== seq.current || quiet) {
+          if (!isLatestResponse(current, seq.current) || quiet) {
             return;
           }
           const missing = caught instanceof ApiError && caught.code === 'item_not_found';
@@ -143,7 +152,7 @@ export function useItemDetail(itemId: number): DetailScreen {
             ? { phase: 'ready', detail: { ...current.detail, item: updated } }
             : current,
         );
-        setNotice(describe(updated));
+        announce(describe(updated));
         return true;
       } catch (caught) {
         setError({ place, message: toErrorMessage(caught) });
@@ -153,7 +162,7 @@ export function useItemDetail(itemId: number): DetailScreen {
         setSaving(false);
       }
     },
-    [itemId],
+    [itemId, announce],
   );
 
   const item = load.phase === 'ready' ? load.detail.item : null;
@@ -200,7 +209,7 @@ export function useItemDetail(itemId: number): DetailScreen {
       // 서버와 같은 규칙으로 먼저 본다. 저장할 수 있는지는 서버가 정한다.
       const parsed = parsePurchaseInput(input, localDateString(Date.now()));
       if (!parsed.ok) {
-        setError({ place: 'purchase', message: parsed.message });
+        setError({ place: 'purchase', field: parsed.field, message: parsed.message });
         return false;
       }
       return patch('purchase', parsed.patch, (updated) =>

@@ -15,6 +15,8 @@ export type Place = { screen: Screen } | { screen: 'detail'; itemId: number };
 
 /** 상세 화면의 주소: `/items/<id>`. id는 앞에 0이 없는 양의 정수다. */
 const ITEM_PATH = /^\/items\/([1-9]\d*)$/;
+/** 서버가 받는 가장 큰 상품 번호. 이보다 큰 번호의 상품은 있을 수 없다. */
+const MAX_ITEM_ID = 2_147_483_647;
 
 export function itemPath(itemId: number): string {
   return `/items/${itemId}`;
@@ -31,8 +33,8 @@ export function placeFromPath(pathname: string): Place {
     return { screen: 'stats' };
   }
   const itemId = Number(ITEM_PATH.exec(trimmed)?.[1]);
-  // 너무 큰 수는 정확히 담지 못하므로 상품 번호로 보지 않는다.
-  if (Number.isSafeInteger(itemId)) {
+  // 서버가 받지 않는 큰 번호는 다시 불러와도 열리지 않는다. 상품 번호로 보지 않는다.
+  if (Number.isInteger(itemId) && itemId <= MAX_ITEM_ID) {
     return { screen: 'detail', itemId };
   }
   return { screen: 'list' };

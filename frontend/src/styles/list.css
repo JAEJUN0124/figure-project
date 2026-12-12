@@ -1,6 +1,6 @@
 /*
  * 목록 화면에서만 쓰는 것: 추적·요청 수, 등록 영역, 상품 줄.
- * 상품명과 현재가의 모양은 다른 화면도 쓰므로 base.css에 있다.
+ * 상품명, 현재가, 불러오는 중·비어 있음·실패 표시는 다른 화면도 쓰므로 base.css에 있다.
  */
 
 /* --- 상단 띠의 추적·요청 수 --- */
@@ -350,58 +350,4 @@
   .row .price {
     font-size: 1.125rem;
   }
-}
-
-/* --- 목록 자리에 놓이는 상태 --- */
-
-.skeleton-row {
-  display: flex;
-  align-items: center;
-  gap: 24px;
-}
-
-.skeleton-row__lines {
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-}
-
-.skeleton-bar {
-  display: block;
-  max-width: 100%;
-  border-radius: 4px;
-  background: var(--fill-strong);
-}
-
-.skeleton-bar--name {
-  width: 240px;
-  height: 14px;
-}
-
-.skeleton-bar--sub {
-  width: 72px;
-  height: 10px;
-}
-
-.skeleton-bar--price {
-  flex: none;
-  width: 110px;
-  height: 18px;
-}
-
-.quiet {
-  color: var(--muted);
-}
-
-.load-failed {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 20px;
-}
-
-.load-failed__text {
-  color: var(--red);
 }

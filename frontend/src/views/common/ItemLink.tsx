@@ -4,8 +4,8 @@ import { isPlainClick } from './linkClick';
 
 interface Props extends Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href' | 'onClick'> {
   itemId: number;
-  /** 그냥 눌렀을 때 상세 화면으로 옮긴다. */
-  onOpen: (itemId: number) => void;
+  /** 그냥 눌렀을 때 상세 화면으로 옮긴다. 돌아왔을 때 초점을 돌려놓을 수 있게 누른 링크를 함께 준다. */
+  onOpen: (itemId: number, link: HTMLElement) => void;
   children: ReactNode;
 }
 
@@ -22,7 +22,7 @@ export function ItemLink({ itemId, onOpen, className, children, ...rest }: Props
       onClick={(event) => {
         if (isPlainClick(event)) {
           event.preventDefault();
-          onOpen(itemId);
+          onOpen(itemId, event.currentTarget);
         }
       }}
     >

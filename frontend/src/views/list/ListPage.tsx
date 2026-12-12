@@ -2,6 +2,8 @@ import { STATUS_FILTERS, type StatusFilter } from '../../controllers/useItemList
 import { useListScreen } from '../../controllers/useListScreen';
 import { STATUS_LABELS } from '../../models/labels';
 import type { ItemStatus } from '../../models/types';
+import { focusIfLostSoon } from '../common/focus';
+import { LiveNotice } from '../common/LiveNotice';
 import { PageShell } from '../common/PageShell';
 import { TextFilters, textFilterId } from '../common/TextFilters';
 import { Counters } from './Counters';
@@ -14,19 +16,14 @@ const FILTER_LABELS: Record<StatusFilter, string> = { all: '전체', ...STATUS_L
 
 /** 초점을 가진 요소가 화면에서 사라졌으면 고른 상태 버튼으로 초점을 옮긴다. */
 function focusFilterIfFocusLost(filter: StatusFilter) {
-  requestAnimationFrame(() => {
-    const active = document.activeElement;
-    if (active === null || active === document.body) {
-      document.getElementById(textFilterId(FILTER_ID_PREFIX, filter))?.focus();
-    }
-  });
+  focusIfLostSoon(() => document.getElementById(textFilterId(FILTER_ID_PREFIX, filter)));
 }
 
 interface Props {
   /** 목록이 지금 보이는 화면인지. 다른 화면을 보는 동안에도 목록은 남아 있다. */
   shown: boolean;
   /** 상품명을 눌렀을 때 상세 화면으로 옮긴다. */
-  onOpenItem: (itemId: number) => void;
+  onOpenItem: (itemId: number, link: HTMLElement) => void;
 }
 
 /** 목록 화면 (docs/screens.md 2장): 등록 영역, 상태 고르기, 상품 목록. */
@@ -96,9 +93,7 @@ export function ListPage({ shown, onOpenItem }: Props) {
         onChange={list.setFilter}
       />
       {content}
-      <p className="visually-hidden" role="status" aria-live="polite">
-        {notice}
-      </p>
+      <LiveNotice notice={notice} />
     </PageShell>
   );
 }

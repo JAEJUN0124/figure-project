@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toErrorMessage } from '../models/apiError';
 import { resumeCollector } from '../models/collectorApi';
+import { isLatestResponse, revisitAction } from '../models/freshness';
 import { countChanges, matchesChangeFilter, type ChangeFilter } from '../models/priceChange';
 import { fetchStats } from '../models/statsApi';
 import type { Item, Stats, YearSpending } from '../models/types';
+import { useNotice, type Notice } from './useNotice';
 import { useNow } from './useNow';
 
 export type StatsLoad =
@@ -42,13 +44,18 @@ export interface CollectorResume {
   run: () => Promise<boolean>;
 }
 
+interface Options {
+  /** 통계가 지금 보이는 화면인지. 한 번 연 뒤로는 다른 화면을 보는 동안에도 남아 있다. */
+  shown: boolean;
+}
+
 export interface StatsScreen {
   load: StatsLoad;
   changes: PriceChangeList;
   spending: SpendingByYear;
   resume: CollectorResume;
   /** 방금 끝난 동작의 결과. 화면 읽기 프로그램에 알리는 데 쓴다. */
-  notice: string;
+  notice: Notice;
   /** 상대 시각(`3시간 전`) 계산에 쓰는 현재 시각(ms). */
   now: number;
   /** 처음부터 다시 불러온다. */
@@ -57,15 +64,18 @@ export interface StatsScreen {
 
 const NO_ITEMS: Item[] = [];
 
-/** 통계 화면의 컨트롤러. 화면을 열 때와 창으로 돌아올 때 값을 읽는다. */
-export function useStatsScreen(): StatsScreen {
+/**
+ * 통계 화면의 컨트롤러. 처음 열 때 값을 읽고, 다른 화면에서 돌아올 때와 창으로 돌아올 때 다시 읽는다.
+ * 다시 읽는 동안에는 보이던 값과 고른 것(변동 종류, 해)을 그대로 둔다.
+ */
+export function useStatsScreen({ shown }: Options): StatsScreen {
   const [load, setLoad] = useState<StatsLoad>({ phase: 'loading' });
   const [filter, setFilter] = useState<ChangeFilter>('all');
   // 고른 해. 고르기 전에는 null이고, 그때는 가장 최근 해를 보여 준다.
   const [year, selectYear] = useState<number | null>(null);
   const [resuming, setResuming] = useState(false);
   const [resumeError, setResumeError] = useState<string | null>(null);
-  const [notice, setNotice] = useState('');
+  const { notice, announce, clear: clearNotice } = useNotice();
   const seq = useRef(0);
   const resumingRef = useRef(false);
   const phaseRef = useRef<StatsLoad['phase']>('loading');
@@ -78,9 +88,8 @@ export function useStatsScreen(): StatsScreen {
   /** `quiet`이면 보이던 값을 그대로 두고 읽는다. 실패해도 앞의 값을 지우지 않는다. */
   const read = useCallback(
     (quiet: boolean) => {
-      // 처음 읽는 중이거나 읽지 못한 화면에서는 조용히 읽지 않는다. 그 응답을 가로채면
-      // 조용한 읽기가 실패했을 때 화면이 불러오는 중에 머문다.
-      if (quiet && phaseRef.current !== 'ready') {
+      // 조용히 읽는 것은 값이 보이고 있을 때만 한다 (models/freshness.ts).
+      if (quiet && revisitAction(phaseRef.current) !== 'quiet') {
         return;
       }
       const current = ++seq.current;
@@ -89,12 +98,12 @@ export function useStatsScreen(): StatsScreen {
       }
       fetchStats().then(
         (stats) => {
-          if (current === seq.current) {
+          if (isLatestResponse(current, seq.current)) {
             changeLoad({ phase: 'ready', stats });
           }
         },
         () => {
-          if (current === seq.current && !quiet) {
+          if (isLatestResponse(current, seq.current) && !quiet) {
             changeLoad({ phase: 'failed' });
           }
         },
@@ -107,15 +116,37 @@ export function useStatsScreen(): StatsScreen {
 
   useEffect(() => {
     read(false);
-    // 날짜가 바뀌면 오늘 요청 수가 0으로 돌아간다. 켜 둔 창으로 돌아올 때 다시 읽는다.
+  }, [read]);
+
+  // 다른 화면에서 돌아왔을 때와 창으로 돌아왔을 때 다시 읽는다. 상세 화면에서 바꾼 값이 이때 들어오고,
+  // 날짜가 바뀌어 0으로 돌아간 오늘 요청 수도 이때 맞춰진다.
+  const opening = useRef(true);
+  useEffect(() => {
+    const justOpened = opening.current;
+    opening.current = false;
+    if (!shown) {
+      // 숨은 동안 남아 있던 문장을 다시 보일 때 읽지 않게 치운다.
+      clearNotice();
+      return;
+    }
+    const revisit = () => {
+      const action = revisitAction(phaseRef.current);
+      if (action !== 'wait') {
+        read(action === 'quiet');
+      }
+    };
+    // 화면을 처음 열 때는 이미 읽고 있다.
+    if (!justOpened) {
+      revisit();
+    }
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        read(true);
+        revisit();
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
     return () => document.removeEventListener('visibilitychange', handleVisibility);
-  }, [read]);
+  }, [shown, read, clearNotice]);
 
   const runResume = useCallback(async (): Promise<boolean> => {
     if (resumingRef.current) {
@@ -140,7 +171,7 @@ export function useStatsScreen(): StatsScreen {
             }
           : current,
       );
-      setNotice('수집을 다시 켰습니다.');
+      announce('수집을 다시 켰습니다.');
       read(true);
       return true;
     } catch (caught) {
@@ -150,7 +181,7 @@ export function useStatsScreen(): StatsScreen {
       resumingRef.current = false;
       setResuming(false);
     }
-  }, [read]);
+  }, [read, announce]);
 
   const changedItems = load.phase === 'ready' ? load.stats.changed_items : null;
 

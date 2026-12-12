@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toErrorMessage } from '../models/apiError';
+import { isQuietListFresh, revisitAction } from '../models/freshness';
 import { fetchItemList, updateItem } from '../models/itemsApi';
 import { STATUS_LABELS } from '../models/labels';
 import {
@@ -113,23 +114,20 @@ export function useItemList({ announce }: Options): ItemListController {
    */
   const refresh = useCallback(() => {
     // 처음 읽는 중이면 그 응답을 기다린다. 읽지 못한 채였다면 처음부터 다시 읽는다.
-    if (phaseRef.current === 'loading') {
+    const action = revisitAction(phaseRef.current);
+    if (action === 'wait') {
       return;
     }
-    if (phaseRef.current === 'failed') {
+    if (action === 'reload') {
       reload();
       return;
     }
-    const seq = ++loadSeq.current;
-    const edits = editSeq.current;
+    const sent = { reads: ++loadSeq.current, edits: editSeq.current };
     fetchItemList().then(
       (list) => {
         // 읽는 사이에 수정이나 등록이 있었으면 이 응답이 더 옛 값일 수 있다. 버린다.
-        if (
-          seq !== loadSeq.current ||
-          edits !== editSeq.current ||
-          savingRef.current.size > 0
-        ) {
+        const now = { reads: loadSeq.current, edits: editSeq.current };
+        if (!isQuietListFresh(sent, now, savingRef.current.size)) {
           return;
         }
         setItems(list.items);

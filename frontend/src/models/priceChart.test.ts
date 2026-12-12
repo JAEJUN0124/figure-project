@@ -4,7 +4,6 @@ import {
   calendarDay,
   dailyPrices,
   dayNumber,
-  NARROW_CHART_WIDTH,
   periodRange,
   priceScale,
 } from './priceChart';
@@ -46,6 +45,11 @@ const MOCKUP: PriceRecord[] = [
   ...run([11, 18], [12, 1], 320000),
 ];
 const TODAY = dayOf(12, 1);
+
+/** 넓은 화면에서 본문 너비(960px)만큼의 자리. */
+const WIDE = { width: 960, compact: false };
+/** 화면 너비 375px에서의 자리. */
+const NARROW = { width: 335, compact: true };
 
 describe('dayNumber', () => {
   it('같은 날의 시각은 같은 번호다', () => {
@@ -211,7 +215,7 @@ describe('priceScale', () => {
 
 describe('buildPriceChart', () => {
   it('목업의 기록을 계단 선으로 만든다', () => {
-    const chart = buildPriceChart(MOCKUP, 'all', TODAY, 960);
+    const chart = buildPriceChart(MOCKUP, 'all', TODAY, WIDE);
 
     expect(chart).not.toBeNull();
     expect(chart).toMatchObject({ width: 960, height: 300, left: 72, right: 950, yLabelX: 60 });
@@ -221,7 +225,7 @@ describe('buildPriceChart', () => {
   });
 
   it('세로축 눈금을 위아래 끝 사이에 놓는다', () => {
-    const chart = buildPriceChart(MOCKUP, 'all', TODAY, 960);
+    const chart = buildPriceChart(MOCKUP, 'all', TODAY, WIDE);
 
     expect(chart?.yTicks).toEqual([
       { price: 300000, y: 184 },
@@ -231,7 +235,7 @@ describe('buildPriceChart', () => {
   });
 
   it('가로축에 첫 날, 가운데, 마지막 날을 적는다', () => {
-    const chart = buildPriceChart(MOCKUP, 'all', TODAY, 960);
+    const chart = buildPriceChart(MOCKUP, 'all', TODAY, WIDE);
 
     expect(chart?.xLabels).toEqual([
       { day: dayOf(10, 2), x: 72, anchor: 'start' },
@@ -242,19 +246,19 @@ describe('buildPriceChart', () => {
   });
 
   it('마지막 기록의 끝에 점을 찍는다', () => {
-    const chart = buildPriceChart(MOCKUP, 'all', TODAY, 960);
+    const chart = buildPriceChart(MOCKUP, 'all', TODAY, WIDE);
 
     expect(chart?.end).toEqual({ x: 950, y: 56 });
   });
 
   it('최저가가 시작하는 자리의 선 아래에 최저 표시를 붙인다', () => {
-    const chart = buildPriceChart(MOCKUP, 'all', TODAY, 960);
+    const chart = buildPriceChart(MOCKUP, 'all', TODAY, WIDE);
 
     expect(chart?.lowest).toEqual({ price: 298000, x: 331.1, y: 218.8, anchor: 'start' });
   });
 
   it('알릴 값으로 기간, 최저가, 최고가, 현재가를 담는다', () => {
-    const chart = buildPriceChart(MOCKUP, 'all', TODAY, 960);
+    const chart = buildPriceChart(MOCKUP, 'all', TODAY, WIDE);
 
     expect(chart?.summary).toEqual({
       firstDay: dayOf(10, 2),
@@ -266,7 +270,7 @@ describe('buildPriceChart', () => {
   });
 
   it('1개월은 최근 30일만 그리고, 그 안의 값으로 세로축과 최저를 정한다', () => {
-    const chart = buildPriceChart(MOCKUP, 'month', TODAY, 960);
+    const chart = buildPriceChart(MOCKUP, 'month', TODAY, WIDE);
 
     // 11월 2일부터다. 298,000원이던 날은 기간 밖이라 최저는 308,000원이다.
     expect(chart?.summary).toMatchObject({
@@ -286,7 +290,7 @@ describe('buildPriceChart', () => {
   });
 
   it('3개월은 기록이 없던 앞쪽을 비워 둔다', () => {
-    const chart = buildPriceChart(MOCKUP, 'quarter', TODAY, 960);
+    const chart = buildPriceChart(MOCKUP, 'quarter', TODAY, WIDE);
 
     expect(chart?.summary.firstDay).toBe(TODAY - 89);
     // 첫 기록(10월 2일)은 90일 가운데 30번째 날이다.
@@ -296,7 +300,7 @@ describe('buildPriceChart', () => {
 
   it('마지막 기록이 오늘보다 앞이면 그 날의 끝에서 멈추고 점을 찍는다', () => {
     const history = [record(11, 1, 50000), record(11, 2, 50000), record(11, 3, 48000)];
-    const chart = buildPriceChart(history, 'all', dayOf(11, 10), 960);
+    const chart = buildPriceChart(history, 'all', dayOf(11, 10), WIDE);
 
     // 11월 1일부터 10일까지 열흘. 하루는 87.8px이고 3일의 끝은 왼쪽에서 사흘 뒤다.
     expect(chart?.end.x).toBe(335.4);
@@ -305,7 +309,7 @@ describe('buildPriceChart', () => {
   });
 
   it('기록이 하루뿐이면 그날 하루를 가로 선으로 그리고 최저 표시는 붙이지 않는다', () => {
-    const chart = buildPriceChart([record(12, 1, 32900)], 'all', TODAY, 960);
+    const chart = buildPriceChart([record(12, 1, 32900)], 'all', TODAY, WIDE);
 
     expect(chart?.path).toBe('M72 161.6H950');
     expect(chart?.end).toEqual({ x: 950, y: 161.6 });
@@ -315,35 +319,35 @@ describe('buildPriceChart', () => {
   });
 
   it('값이 모두 같으면 최저 표시를 붙이지 않는다', () => {
-    const chart = buildPriceChart(run([11, 20], [12, 1], 79800), 'all', TODAY, 960);
+    const chart = buildPriceChart(run([11, 20], [12, 1], 79800), 'all', TODAY, WIDE);
 
     expect(chart?.lowest).toBeNull();
     expect(chart?.path.match(/V/g)).toBeNull();
   });
 
   it('이틀이면 가로축에 첫 날과 마지막 날만 적는다', () => {
-    const chart = buildPriceChart(run([11, 30], [12, 1], 79800), 'all', TODAY, 960);
+    const chart = buildPriceChart(run([11, 30], [12, 1], 79800), 'all', TODAY, WIDE);
 
     expect(chart?.xLabels.map((label) => label.anchor)).toEqual(['start', 'end']);
   });
 
   it('기록이 없거나 고른 기간에 기록이 없으면 그리지 않는다', () => {
-    expect(buildPriceChart([], 'all', TODAY, 960)).toBeNull();
-    expect(buildPriceChart([], 'month', TODAY, 960)).toBeNull();
-    expect(buildPriceChart([record(8, 1, 50000)], 'month', TODAY, 960)).toBeNull();
-    expect(buildPriceChart([record(8, 1, 50000)], 'all', TODAY, 960)).not.toBeNull();
+    expect(buildPriceChart([], 'all', TODAY, WIDE)).toBeNull();
+    expect(buildPriceChart([], 'month', TODAY, WIDE)).toBeNull();
+    expect(buildPriceChart([record(8, 1, 50000)], 'month', TODAY, WIDE)).toBeNull();
+    expect(buildPriceChart([record(8, 1, 50000)], 'all', TODAY, WIDE)).not.toBeNull();
   });
 
   it('품절이었던 날도 같은 선으로 그린다', () => {
     const soldOut = MOCKUP.map((item) => ({ ...item, sold_out: true }));
 
-    expect(buildPriceChart(soldOut, 'all', TODAY, 960)?.path).toBe(
-      buildPriceChart(MOCKUP, 'all', TODAY, 960)?.path,
+    expect(buildPriceChart(soldOut, 'all', TODAY, WIDE)?.path).toBe(
+      buildPriceChart(MOCKUP, 'all', TODAY, WIDE)?.path,
     );
   });
 
-  it('좁은 자리에서는 높이와 여백을 줄인다', () => {
-    const chart = buildPriceChart(MOCKUP, 'all', TODAY, 335);
+  it('좁은 화면에서는 높이와 여백을 줄인다', () => {
+    const chart = buildPriceChart(MOCKUP, 'all', TODAY, NARROW);
 
     expect(chart).toMatchObject({
       width: 335,
@@ -361,13 +365,21 @@ describe('buildPriceChart', () => {
     expect(chart?.end).toEqual({ x: 325, y: 44 });
   });
 
-  it('좁은 치수는 정한 너비보다 좁을 때만 쓴다', () => {
-    expect(buildPriceChart(MOCKUP, 'all', TODAY, NARROW_CHART_WIDTH - 1)?.height).toBe(230);
-    expect(buildPriceChart(MOCKUP, 'all', TODAY, NARROW_CHART_WIDTH)?.height).toBe(300);
+  it('치수는 자리의 너비가 아니라 화면이 넓은지 좁은지로 정한다', () => {
+    // 화면 너비 599px의 자리(559px)가 600px의 자리(536px)보다 넓지만 좁은 치수를 쓴다.
+    expect(buildPriceChart(MOCKUP, 'all', TODAY, { width: 559, compact: true })?.height).toBe(230);
+    expect(buildPriceChart(MOCKUP, 'all', TODAY, { width: 536, compact: false })?.height).toBe(300);
+    // 불러오는 중의 회색 표시와 높이가 같다 (detail.css의 `.chart-skeleton`).
+    expect(buildPriceChart(MOCKUP, 'all', TODAY, { width: 520, compact: true })?.height).toBe(
+      44 + 134 + 52,
+    );
+    expect(buildPriceChart(MOCKUP, 'all', TODAY, { width: 520, compact: false })?.height).toBe(
+      56 + 192 + 52,
+    );
   });
 
   it('320px 화면의 너비에서도 선과 글자가 그림 안에 든다', () => {
-    const chart = buildPriceChart(MOCKUP, 'all', TODAY, 280);
+    const chart = buildPriceChart(MOCKUP, 'all', TODAY, { width: 280, compact: true });
 
     expect(chart).not.toBeNull();
     if (chart === null) {
@@ -381,7 +393,7 @@ describe('buildPriceChart', () => {
 
   it('최저가가 오른쪽 끝에 있으면 표시를 오른쪽 끝에 맞춰 적는다', () => {
     const history = [...run([11, 1], [11, 29], 50000), ...run([11, 30], [12, 1], 48000)];
-    const chart = buildPriceChart(history, 'all', TODAY, 960);
+    const chart = buildPriceChart(history, 'all', TODAY, WIDE);
 
     expect(chart?.lowest).toMatchObject({ price: 48000, x: 950, anchor: 'end' });
   });
@@ -389,7 +401,7 @@ describe('buildPriceChart', () => {
   it('최저 표시는 가장 낮은 선보다 아래, 가로축 날짜보다 위에 놓인다', () => {
     // 최저가가 세로축의 아래 끝에 놓이는 경우.
     const history = [...run([11, 1], [11, 10], 300000), ...run([11, 11], [12, 1], 320000)];
-    const chart = buildPriceChart(history, 'all', TODAY, 960);
+    const chart = buildPriceChart(history, 'all', TODAY, WIDE);
 
     expect(chart?.lowest?.y).toBe(270);
     expect(chart?.xLabelY).toBe(288);
@@ -397,7 +409,7 @@ describe('buildPriceChart', () => {
 
   it('금액이 길면 세로축 값을 적을 자리를 넓힌다', () => {
     const history = [record(11, 30, 12500000), record(12, 1, 14800000)];
-    const chart = buildPriceChart(history, 'all', TODAY, 335);
+    const chart = buildPriceChart(history, 'all', TODAY, NARROW);
 
     expect(chart?.left).toBeGreaterThan(62);
     expect(chart?.yLabelX).toBe((chart?.left ?? 0) - 12);

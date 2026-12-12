@@ -1,14 +1,15 @@
-import { isRecord, requestJson } from './apiClient';
+import { requestJson } from './apiClient';
 import { ApiError } from './apiError';
+import { isBoolean, isNumber, isRecord } from './guards';
 import type { CollectorStatus } from './types';
 
 function parseCollectorStatus(body: unknown): CollectorStatus {
   if (
     isRecord(body) &&
-    typeof body.requests_today === 'number' &&
-    typeof body.daily_limit === 'number' &&
-    typeof body.paused_today === 'boolean' &&
-    typeof body.halted === 'boolean'
+    isNumber(body.requests_today) &&
+    isNumber(body.daily_limit) &&
+    isBoolean(body.paused_today) &&
+    isBoolean(body.halted)
   ) {
     return {
       requests_today: body.requests_today,

@@ -2,12 +2,14 @@ import { useMemo } from 'react';
 import {
   buildPriceChart,
   calendarDay,
+  dailyPrices,
   dayNumber,
   type ChartPeriod,
   type PriceChart,
 } from '../../models/priceChart';
 import type { PriceRecord } from '../../models/types';
 import { formatAmount, formatLongDate, formatMonthDay } from '../common/format';
+import { useNarrowScreen } from '../common/screenSize';
 import { useElementWidth } from '../common/useElementWidth';
 
 interface Props {
@@ -42,19 +44,27 @@ function describe({ summary }: PriceChart): string {
 /**
  * 가격 그래프 (docs/screens.md 3.1): 검은 계단 선 하나. 수집하지 못한 날은 비워 둔다.
  * 놓인 자리의 너비를 재서 그 너비대로 그리므로 글자 크기는 화면이 좁아도 그대로다.
+ * 높이와 여백은 화면 너비 600px에서 바뀐다. 불러오는 중의 회색 표시와 같은 기준이다.
  */
 export function PriceGraph({ history, period, now }: Props) {
   const [ref, measured] = useElementWidth<HTMLDivElement>();
   const width = measured === null ? null : Math.max(measured, MIN_WIDTH);
+  const compact = useNarrowScreen();
   const today = dayNumber(now);
   const chart = useMemo(
-    () => (width === null ? null : buildPriceChart(history, period, today, width)),
-    [history, period, today, width],
+    () => (width === null ? null : buildPriceChart(history, period, today, { width, compact })),
+    [history, period, today, width, compact],
   );
+  const hasRecords = useMemo(() => dailyPrices(history).length > 0, [history]);
 
   let content = null;
   if (width !== null && chart === null) {
-    content = <p className="quiet">가격 기록이 없습니다</p>;
+    // 기록은 있는데 고른 기간에만 없는 것은 따로 알린다. 추적을 꺼 둔 지 오래된 상품이 그렇다.
+    content = (
+      <p className="quiet">
+        {hasRecords ? '이 기간의 가격 기록이 없습니다' : '가격 기록이 없습니다'}
+      </p>
+    );
   } else if (chart !== null) {
     content = (
       <svg

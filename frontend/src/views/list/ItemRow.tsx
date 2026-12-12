@@ -20,7 +20,7 @@ interface Props {
   /** 이 줄 아래에 보여 줄 실패 이유. */
   error: string | undefined;
   /** 상품명을 눌렀을 때 상세 화면으로 옮긴다. */
-  onOpen: (id: number) => void;
+  onOpen: (id: number, link: HTMLElement) => void;
   onRename: (id: number, name: string) => Promise<boolean>;
   onChangeStatus: (id: number, status: ItemStatus) => void;
   onSetTracking: (id: number, tracking: boolean) => void;

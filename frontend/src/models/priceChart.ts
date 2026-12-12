@@ -1,6 +1,7 @@
 // 가격 그래프의 모양을 계산하는 순수 함수 (docs/screens.md 3.1).
 // 화면은 여기서 나온 좌표를 SVG에 그대로 옮긴다. 좌표의 단위는 화면의 픽셀이다.
 
+import { amountTextWidth, roundCoord as round } from './chartMath';
 import type { PriceRecord } from './types';
 
 const DAY_MS = 86_400_000;
@@ -161,7 +162,7 @@ export function priceScale(min: number, max: number): PriceScale {
   return { low, high, ticks };
 }
 
-/** 그래프의 치수. 좁은 자리에서는 높이와 여백을 줄인다 (목업 보드 3, 5-1). */
+/** 그래프의 치수. 좁은 화면에서는 높이와 여백을 줄인다 (목업 보드 3, 5-1). */
 interface Layout {
   height: number;
   /** 세로축의 위 끝과 아래 끝이 놓이는 높이. */
@@ -176,8 +177,16 @@ interface Layout {
 const WIDE: Layout = { height: 300, top: 56, bottom: 248, left: 72, xLabelY: 288 };
 const NARROW: Layout = { height: 230, top: 44, bottom: 178, left: 62, xLabelY: 218 };
 
-/** 그래프 자리가 이보다 좁으면 좁은 치수를 쓴다. */
-export const NARROW_CHART_WIDTH = 520;
+/** 그래프를 그릴 자리. */
+export interface ChartSpace {
+  /** 자리의 너비(px). */
+  width: number;
+  /**
+   * 좁은 화면의 치수를 쓸지. 자리의 너비가 아니라 화면 너비(600px)로 정한다.
+   * 불러오는 중의 회색 표시가 같은 기준으로 바뀌고, 스크롤바가 생겼다 없어져도 흔들리지 않는다.
+   */
+  compact: boolean;
+}
 
 /** 오른쪽 여백. 끝에 찍는 점(반지름 5px)이 잘리지 않는다. */
 const RIGHT_PAD = 10;
@@ -190,13 +199,7 @@ const LOWEST_PREFIX_WIDTH = 28;
 
 /** 12px 글자로 적은 금액(`300,000`)의 너비 어림. 숫자 7px, 쉼표 3.5px로 넉넉히 잡는다. */
 function amountWidth(price: number): number {
-  const digits = String(Math.abs(Math.round(price))).length;
-  return digits * 7 + Math.floor((digits - 1) / 3) * 3.5;
-}
-
-/** 좌표는 소수 첫째 자리까지만 쓴다. */
-function round(value: number): number {
-  return Math.round(value * 10) / 10;
+  return amountTextWidth(price, 7, 3.5);
 }
 
 export type TextAnchor = 'start' | 'middle' | 'end';
@@ -224,7 +227,7 @@ export interface PriceChart {
 }
 
 /**
- * 가격 기록으로 그래프의 모양을 만든다. `today`는 오늘의 날짜 번호, `width`는 그릴 자리의 너비다.
+ * 가격 기록으로 그래프의 모양을 만든다. `today`는 오늘의 날짜 번호, `space`는 그릴 자리다.
  * 고른 기간에 기록이 하나도 없으면 null.
  *
  * 한 날의 값은 그날 하루 동안 이어지는 가로 선이다. 다음 날의 값이 있으면 세로 선으로 이어 계단이 되고,
@@ -234,8 +237,9 @@ export function buildPriceChart(
   history: readonly PriceRecord[],
   period: ChartPeriod,
   today: number,
-  width: number,
+  space: ChartSpace,
 ): PriceChart | null {
+  const { width, compact } = space;
   const days = dailyPrices(history);
   const range = periodRange(period, days, today);
   if (range === null) {
@@ -252,7 +256,7 @@ export function buildPriceChart(
   const highest = Math.max(...prices);
   const scale = priceScale(lowest, highest);
 
-  const layout = width < NARROW_CHART_WIDTH ? NARROW : WIDE;
+  const layout = compact ? NARROW : WIDE;
   const labelWidth = Math.max(...scale.ticks.map(amountWidth));
   const left = Math.max(layout.left, Math.ceil(labelWidth) + AXIS_GAP);
   const right = width - RIGHT_PAD;

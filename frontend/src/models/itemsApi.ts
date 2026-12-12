@@ -1,5 +1,6 @@
-import { isRecord, requestJson } from './apiClient';
+import { requestJson } from './apiClient';
 import { ApiError } from './apiError';
+import { isBoolean, isNullable, isNumber, isRecord, isString } from './guards';
 import {
   isDataStatus,
   isItemStatus,
@@ -9,14 +10,6 @@ import {
   type ItemPatch,
   type PriceRecord,
 } from './types';
-
-function isNullable<T>(value: unknown, check: (v: unknown) => v is T): value is T | null {
-  return value === null || check(value);
-}
-
-const isString = (v: unknown): v is string => typeof v === 'string';
-const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-const isBoolean = (v: unknown): v is boolean => typeof v === 'boolean';
 
 /** 응답이 상품 객체 모양인지 확인한다. 아니면 읽지 못한 응답으로 본다. */
 export function parseItem(value: unknown): Item {

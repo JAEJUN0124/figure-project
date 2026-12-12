@@ -152,9 +152,7 @@ describe('formatSpendingSummary', () => {
     );
   });
 
-  it('구매가 없는 해는 없다고 적는다', () => {
-    expect(formatSpendingSummary(2025, new Array<number>(12).fill(0))).toBe(
-      '2025년 월별 구매금액. 구매 없음',
-    );
+  it('금액이 있는 달이 없으면 제목만 적는다. 0원으로 적은 구매가 있을 수 있어 없다고 하지 않는다', () => {
+    expect(formatSpendingSummary(2025, new Array<number>(12).fill(0))).toBe('2025년 월별 구매금액');
   });
 });

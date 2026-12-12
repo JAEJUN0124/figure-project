@@ -56,6 +56,8 @@
   --body-gap: 36px;
   --field-height: 56px;
   --toggle-bottom: 24px; /* 화면 이동 토글과 화면 아래 사이 */
+  /* 토글이 화면 아래에서 가리는 높이(76px): 아래 간격, 누르는 자리, 위아래 안쪽 여백 4px씩. */
+  --toggle-space: calc(var(--toggle-bottom) + var(--hit) + 8px);
 }
 
 /* 좁은 화면에서는 여백과 입력칸을 줄인다. */
