@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import enum
-from datetime import date, datetime
+from datetime import datetime
 
-from sqlalchemy import Boolean, Date, Integer, String
+from sqlalchemy import Boolean, Integer, String
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -48,8 +48,8 @@ class Item(Base):
         default=ItemStatus.WISHLIST,
     )
     tracking: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    purchase_price: Mapped[int | None] = mapped_column(Integer)
-    purchase_date: Mapped[date | None] = mapped_column(Date)
+    # 수량. 살 것의 합계는 가격에 수량을 곱하고, 보유 수량은 수량을 더한다.
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     last_fetch_success_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     # 성공이든 실패든 마지막으로 수집을 시도한 시각. 하루에 한 번만 시도하는 데 쓴다.
     last_fetch_attempt_at: Mapped[datetime | None] = mapped_column(UTCDateTime)

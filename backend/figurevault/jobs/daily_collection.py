@@ -18,6 +18,7 @@ from figurevault.models.collection import (
     STOPPED_BY_REFUSAL,
     STOPPED_UNREACHABLE,
     PriceCollection,
+    PriceEvent,
 )
 
 logger = logging.getLogger("figurevault")
@@ -40,8 +41,12 @@ async def run_daily_collection(
     *,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     interval: float = COLLECTION_CHECK_INTERVAL_SECONDS,
+    announce: Callable[[tuple[PriceEvent, ...]], None] | None = None,
 ) -> None:
-    """서버가 꺼질 때 취소될 때까지 돈다."""
+    """서버가 꺼질 때 취소될 때까지 돈다.
+
+    `announce`는 수집에서 가격이 내렸거나 품절이 풀린 살 것이 있을 때 한 번 부른다 (기획서 F-07).
+    """
     while True:
         try:
             run = await collection.collect_due()
@@ -53,4 +58,10 @@ async def run_daily_collection(
                 logger.info("수집: 성공 %d건, 실패 %d건", run.collected, run.failed)
             if run.cause in _STOP_NOTES:
                 logger.info(_STOP_NOTES[run.cause])
+            if run.events and announce is not None:
+                try:
+                    announce(run.events)
+                except Exception:
+                    # 알림을 띄우지 못해도 수집은 이어 간다.
+                    logger.exception("알림을 띄우지 못했습니다")
         await sleep(interval)

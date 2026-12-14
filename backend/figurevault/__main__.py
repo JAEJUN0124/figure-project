@@ -2,6 +2,9 @@
 
 서버를 127.0.0.1의 고정 포트에 띄우고 브라우저를 연다. 포트가 이미 쓰이고 있으면
 다른 포트로 옮기지 않는다 (기획서 9.2).
+
+Windows용 실행 파일은 `--tray`를 붙여 부른다. 실행 창 없이 뜨고 알림 영역에 아이콘을 둔다
+(기획서 F-07).
 """
 
 from __future__ import annotations
@@ -20,6 +23,10 @@ import uvicorn
 from figurevault import APP_NAME, __version__
 from figurevault.app import create_app
 from figurevault.config import Settings, load_settings
+from figurevault.desktop.autostart import BACKGROUND_FLAG, create_autostart
+from figurevault.desktop.dialogs import show_error
+from figurevault.desktop.logfile import log_to_file
+from figurevault.desktop.tray import create_tray
 
 PORT_FREE = "free"
 PORT_OURS = "ours"
@@ -67,41 +74,91 @@ def show_tool_log() -> None:
     logger.propagate = False
 
 
+def has_console() -> bool:
+    """글자를 찍을 실행 창이 있는지. 실행 창 없이 묶은 실행 파일에는 없다."""
+    return sys.stdout is not None and sys.stderr is not None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="figurevault", description=f"{APP_NAME} {__version__}")
     parser.add_argument("--no-browser", action="store_true", help="브라우저를 열지 않는다")
+    parser.add_argument(
+        BACKGROUND_FLAG,
+        action="store_true",
+        help="로그인할 때 자동으로 실행된 것. 브라우저를 열지 않는다",
+    )
+    parser.add_argument(
+        "--tray", action="store_true", help="알림 영역에 아이콘을 둔다 (Windows용 실행 파일)"
+    )
     args = parser.parse_args(argv)
 
     settings = load_settings()
     url = f"{settings.base_url}/"
+    open_browser = not (args.no_browser or args.background)
+    windowed = not has_console()
+    if windowed:
+        # 실행 창이 없으면 기록을 볼 곳이 없으므로 파일에 남긴다. 시작하지 못한 이유도 남도록
+        # 포트를 확인하기 전에 연결한다.
+        settings.data_dir.mkdir(parents=True, exist_ok=True)
+        log_to_file(settings.log_path)
 
     state = probe_port(settings)
     if state == PORT_OURS:
         print(f"{APP_NAME}가 이미 실행 중입니다: {url}")
-        if not args.no_browser:
+        if open_browser:
             webbrowser.open(url)
         return 0
     if state == PORT_OTHER:
-        print(
+        message = (
             f"포트 {settings.port}을 다른 프로그램이 쓰고 있어 {APP_NAME}를 시작할 수 없습니다.\n"
-            "그 프로그램을 끈 뒤 다시 실행해 주세요.",
-            file=sys.stderr,
+            "그 프로그램을 끈 뒤 다시 실행해 주세요."
         )
+        print(message, file=sys.stderr)
+        if windowed:
+            logging.getLogger("figurevault").error(message.replace("\n", " "))
+            show_error(message)
         return 1
 
-    show_tool_log()
-    app = create_app(settings, auto_collect=True)
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    if not windowed:
+        show_tool_log()
+
+    app = create_app(settings, auto_collect=True, autostart=create_autostart())
+    server = uvicorn.Server(
+        uvicorn.Config(
+            app,
+            host=settings.host,
+            port=settings.port,
+            log_level="info",
+            server_header=False,
+            # 실행 창이 없으면 서버의 기본 기록 설정이 없는 출력에 쓰려다 멈춘다.
+            log_config=None if windowed else uvicorn.config.LOGGING_CONFIG,
+            access_log=not windowed,
+        )
+    )
+
+    def stop_server() -> None:
+        # 서버가 하던 요청을 마치고 스스로 내려가게 한다. 아이콘 스레드에서 불린다.
+        server.should_exit = True
+
+    tray = None
+    if args.tray:
+        tray = create_tray(on_open=lambda: webbrowser.open(url), on_quit=stop_server)
+    if tray is not None and tray.start():
+        # 알림을 누르면 가격 변동이 있는 통계 화면을 연다.
+        app.state.notifier = lambda title, body: tray.notify(
+            title, body, on_click=lambda: webbrowser.open(f"{url}stats")
+        )
+
     print(f"{APP_NAME} {__version__}: {url}")
     print(f"데이터 폴더: {settings.data_dir}")
-    if not args.no_browser:
+    if open_browser:
         threading.Timer(1.0, webbrowser.open, args=(url,)).start()
-    uvicorn.run(
-        app,
-        host=settings.host,
-        port=settings.port,
-        log_level="info",
-        server_header=False,
-    )
+    try:
+        server.run()
+    finally:
+        if tray is not None:
+            tray.stop()
     return 0
 
 

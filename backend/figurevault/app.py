@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import mimetypes
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
 import httpx
@@ -15,14 +16,24 @@ from starlette.staticfiles import StaticFiles
 
 from figurevault import APP_NAME, __version__
 from figurevault.config import Settings, load_settings
-from figurevault.controllers import items, search, stats, system
+from figurevault.controllers import backup, items, search, stats, system
+from figurevault.controllers import settings as settings_api
 from figurevault.controllers.errors import register_error_handlers
 from figurevault.db import create_db_engine, make_session_factory, run_migrations
+from figurevault.desktop.autostart import Autostart
 from figurevault.jobs.daily_collection import run_daily_collection
+from figurevault.models.backup import Backup
 from figurevault.models.catalog import Catalog, ProductFetcher
-from figurevault.models.collection import PriceCollection
+from figurevault.models.collection import PriceCollection, PriceEvent
+from figurevault.models.preferences import Preferences
 from figurevault.security import LocalOnlyMiddleware
 from figurevault.services.fetcher import Fetcher
+from figurevault.views.notice_view import render_notice
+
+logger = logging.getLogger("figurevault")
+
+# 알림을 띄우는 것: (제목, 본문). 트레이 아이콘이 있을 때만 있다.
+Notifier = Callable[[str, str], None]
 
 # Windows는 파일 형식을 레지스트리에서 읽어, PC에 따라 .js가 text/plain으로 나올 수 있다.
 # 그러면 브라우저가 스크립트를 막아 화면이 비므로 화면 파일의 형식을 고정한다.
@@ -41,10 +52,15 @@ def create_app(
     fetcher: ProductFetcher | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     auto_collect: bool = False,
+    autostart: Autostart | None = None,
+    notifier: Notifier | None = None,
 ) -> FastAPI:
     """`fetcher`와 `transport`는 테스트에서 샵 요청을 대신할 때만 넘긴다.
 
     `auto_collect`를 켜면 서버가 떠 있는 동안 하루 1회 수집이 돈다. 실행 진입점만 켠다.
+    `autostart`와 `notifier`는 Windows용 실행 파일로 떴을 때만 있다 (기획서 F-07). 없으면
+    그 설정은 쓸 수 없는 것으로 답한다. `notifier`는 서버를 만든 뒤에 `app.state.notifier`로
+    끼워도 된다.
     """
     settings = settings or load_settings()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
@@ -57,7 +73,7 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         job = None
         if auto_collect:
-            job = asyncio.create_task(run_daily_collection(app.state.collection))
+            job = asyncio.create_task(run_daily_collection(app.state.collection, announce=announce))
         try:
             yield
         finally:
@@ -82,7 +98,24 @@ def create_app(
     app.state.catalog = Catalog(session_factory, app.state.fetcher)
     app.state.collection = PriceCollection(session_factory, app.state.fetcher)
     app.state.auto_collect = auto_collect
+    app.state.backup = Backup(session_factory)
+    app.state.preferences = Preferences(session_factory)
+    app.state.autostart = autostart
+    app.state.notifier = notifier
 
+    def announce(events: tuple[PriceEvent, ...]) -> None:
+        """수집에서 가격이 내렸거나 품절이 풀린 살 것을 알림 한 번으로 띄운다."""
+        notify = app.state.notifier
+        if notify is None or not app.state.preferences.notify_enabled():
+            return
+        notice = render_notice(events)
+        if notice is not None:
+            notify(*notice)
+
+    app.state.announce = announce
+
+    app.include_router(backup.router, prefix="/api")
+    app.include_router(settings_api.router, prefix="/api")
     app.include_router(items.router, prefix="/api")
     app.include_router(search.router, prefix="/api")
     app.include_router(stats.router, prefix="/api")

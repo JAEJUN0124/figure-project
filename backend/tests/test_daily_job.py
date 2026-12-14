@@ -88,7 +88,7 @@ def test_job_notes_why_collection_stopped(caplog) -> None:
 def test_server_runs_the_job_only_while_it_is_up(monkeypatch, settings: Settings) -> None:
     events: list[str] = []
 
-    async def fake_job(collection) -> None:
+    async def fake_job(collection, **_options) -> None:
         events.append("시작")
         assert collection is app.state.collection
         try:
@@ -108,7 +108,7 @@ def test_server_runs_the_job_only_while_it_is_up(monkeypatch, settings: Settings
 
 
 def test_job_is_off_unless_asked(monkeypatch, settings: Settings) -> None:
-    async def fake_job(collection) -> None:
+    async def fake_job(collection, **_options) -> None:
         raise AssertionError("수집 반복이 켜짐")
 
     monkeypatch.setattr("figurevault.app.run_daily_collection", fake_job)
@@ -121,7 +121,10 @@ def test_entry_point_turns_the_job_on(monkeypatch, settings: Settings) -> None:
     served = []
     monkeypatch.setattr(entry, "load_settings", lambda: settings)
     monkeypatch.setattr(entry, "probe_port", lambda _settings: entry.PORT_FREE)
-    monkeypatch.setattr(entry.uvicorn, "run", lambda app, **_options: served.append(app))
+    # 서버를 실제로 띄우지 않는다. 띄우려던 서버의 앱만 받아 둔다.
+    monkeypatch.setattr(
+        entry.uvicorn.Server, "run", lambda server, **_options: served.append(server.config.app)
+    )
 
     logger = logging.getLogger("figurevault")
     try:

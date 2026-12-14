@@ -14,7 +14,13 @@ from figurevault.views.error_view import render_error
 
 logger = logging.getLogger("figurevault")
 
-_STATUS_CODES = {403: "forbidden", 404: "not_found", 405: "method_not_allowed"}
+# 400은 본문을 읽지 못했을 때(글자 인코딩이 틀린 본문 등) 프레임워크가 낸다.
+_STATUS_CODES = {
+    400: "validation_error",
+    403: "forbidden",
+    404: "not_found",
+    405: "method_not_allowed",
+}
 
 
 def register_error_handlers(app: FastAPI) -> None:

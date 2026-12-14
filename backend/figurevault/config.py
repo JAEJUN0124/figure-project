@@ -54,9 +54,28 @@ PRICE_MAX = 10_000_000
 NAME_MAX_LENGTH = 200
 IMAGE_URL_MAX_LENGTH = 500
 
-# 구매 기록 (기획서 F-02). 구매금액에는 배송비 같은 것이 들어갈 수 있어 판매가보다 넓게 받는다.
+# 결제 기록 (기획서 F-02). 낸 돈에는 배송비 같은 것이 들어갈 수 있어 판매가보다 넓게 받는다.
 PURCHASE_PRICE_MAX = 100_000_000
 PURCHASE_DATE_MIN = date(2000, 1, 1)
+# 상품 하나에 적을 수 있는 결제 기록의 수. 예약금과 잔금, 여러 번 산 것을 적기에 넉넉한 값이다.
+PURCHASES_PER_ITEM_MAX = 50
+QUANTITY_MIN = 1
+QUANTITY_MAX = 99
+
+# 가격 변동을 견주는 두 번째 기준 시점 (기획서 F-05). 이만큼 전의 값과 비교한다.
+RECENT_CHANGE_DAYS = 7
+
+# 백업과 되돌리기 (기획서 F-06). 남이 만든 파일이 들어올 수 있어 크기와 건수를 묶어 둔다.
+BACKUP_FORMAT = 1
+BACKUP_MAX_BYTES = 20 * 1024 * 1024
+BACKUP_MAX_ITEMS = 2000
+BACKUP_MAX_PRICES_PER_ITEM = 5000
+CONSECUTIVE_FAILURES_MAX = 1_000_000
+PRODUCT_NO_MAX = 2**31 - 1
+
+# 도구의 기록 파일 (기획서 F-07). 실행 창 없이 뜬 실행 파일이 쓴다.
+LOG_FILE_NAME = "figurevault.log"
+LOG_FILE_MAX_BYTES = 256 * 1024
 
 # 이름 검색 (기획서 F-01)
 SEARCH_KEYWORD_MAX_LENGTH = 50
@@ -95,6 +114,10 @@ class Settings:
     @property
     def db_path(self) -> Path:
         return self.data_dir / DB_FILE_NAME
+
+    @property
+    def log_path(self) -> Path:
+        return self.data_dir / LOG_FILE_NAME
 
     @property
     def db_url(self) -> URL:

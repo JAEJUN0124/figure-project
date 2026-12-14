@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
 
 import httpx
@@ -16,10 +17,10 @@ from sqlalchemy import select
 from figurevault.errors import CollectionHalted, FetchFailed, ShopRefused
 from figurevault.models import DataStatus, FetchLog, Item, ItemStatus, PriceSnapshot
 from figurevault.models.catalog import Catalog
-from figurevault.models.collection import CollectionRun, PriceCollection
+from figurevault.models.collection import CollectionRun, PriceCollection, PriceEvent
 from figurevault.services.page_parser import ProductInfo
 from tests.conftest import START, FakeClock, Shop, make_fetcher
-from tests.pages import product_page
+from tests.pages import IN_STOCK, OUT_OF_STOCK, product_page
 
 URL = "https://maniahouse.co.kr/product/detail.html?product_no={}"
 KST = timezone(timedelta(hours=9))
@@ -70,6 +71,31 @@ def prices(session_factory, item_id: int) -> list[int]:
     with session_factory() as session:
         query = select(PriceSnapshot.price).where(PriceSnapshot.item_id == item_id)
         return list(session.scalars(query.order_by(PriceSnapshot.id)))
+
+
+def add_snapshot(
+    session_factory,
+    item_id: int,
+    price: int,
+    *,
+    sold_out: bool = False,
+    fetched_at: datetime | None = None,
+) -> None:
+    """앞서 수집해 둔 가격 기록을 하나 넣는다. 시각을 적지 않으면 시작한 날의 하루 전이다."""
+    with session_factory() as session:
+        session.add(
+            PriceSnapshot(
+                item_id=item_id, fetched_at=fetched_at or day(-1), price=price, sold_out=sold_out
+            )
+        )
+        session.commit()
+
+
+def answer(shop: Shop, product_no: int, price: int, *, sold_out: bool = False) -> None:
+    """샵이 다음 요청에 그 가격과 품절 여부의 상품 페이지로 답한다."""
+    availability = OUT_OF_STOCK if sold_out else IN_STOCK
+    page = product_page(product_no, price=price, availability=availability)
+    shop.responses.append(httpx.Response(200, text=page))
 
 
 def requested(shop: Shop) -> list[int]:
@@ -280,6 +306,29 @@ def test_names_changed_by_the_user_are_kept(session_factory, clock, shop, tool) 
     tool.collect()
 
     assert stored(session_factory, item_id).name == "내가 붙인 이름"
+
+
+def test_week_ago_price_follows_the_daily_records(session_factory, clock, shop, tool) -> None:
+    """등록한 지 7일이 될 때까지는 첫 값, 그 뒤로는 7일 전까지의 마지막 기록과 견준다."""
+    at(clock, day(0, 10))
+    answer(shop, 1001, 178_000)
+    item_id = asyncio.run(tool.catalog.register(URL.format(1001))).item.id
+
+    daily = [177_000, 176_000, 175_000, 174_000, 173_000, 172_000, 171_000, 170_000, 169_000]
+    seen = []
+    for n, price in enumerate(daily, start=1):
+        at(clock, day(n))
+        answer(shop, 1001, price)
+        assert tool.collect() == CollectionRun(collected=1)
+        # 그날 낮 12시에 화면을 열었다.
+        at(clock, day(n, 12))
+        state = tool.catalog.get(item_id).state
+        assert (state.price, state.first_price) == (price, 178_000)
+        seen.append(state.week_ago_price)
+
+    # 7일째 낮의 7일 전은 등록한 날 낮이고, 그때까지의 기록은 등록할 때의 값뿐이다.
+    # 8일째부터는 첫날, 둘째 날 새벽에 수집한 값이다.
+    assert seen == [178_000] * 7 + [177_000, 176_000]
 
 
 # --- 수집 실패 ---
@@ -752,3 +801,298 @@ def test_item_untracked_while_waiting_is_skipped(session_factory, clock) -> None
     assert asyncio.run(collection.collect_due()) == CollectionRun(collected=1)
     assert fetcher.calls == [1001]
     assert prices(session_factory, first) == [1000]
+
+
+# --- 요청 도중에 상품이 지워졌을 때 ---
+
+
+def collect_while(tool: Tool, shop: Shop, meanwhile: Callable[[], object]) -> tuple:
+    """수집을 시작하고, 샵이 첫 요청의 응답을 쥐고 있는 사이에 `meanwhile`을 한다.
+
+    수집 결과와 `meanwhile`이 돌려준 값을 함께 돌려준다.
+    """
+
+    async def run() -> tuple:
+        shop.gate = asyncio.Event()
+        collecting = asyncio.create_task(tool.collection.collect_due())
+        while not shop.requests:
+            await asyncio.sleep(0)
+        result = meanwhile()
+        shop.gate.set()
+        return await collecting, result
+
+    try:
+        return asyncio.run(run())
+    finally:
+        shop.gate = None
+
+
+@pytest.mark.parametrize("path", ["success", "failure", "unreachable"])
+def test_an_answer_is_not_recorded_on_another_item_that_took_the_id(
+    session_factory, clock, shop, tool, path: str
+) -> None:
+    """응답을 기다리는 사이에 상품을 지우고 다른 상품을 등록했다. SQLite는 지운 id를 다시 준다."""
+    old_id = add_item(session_factory, 1001, attempted_at=day(-1))
+    add_snapshot(session_factory, old_id, 999_000)
+    shop.responses += {
+        "success": [],
+        "failure": [httpx.Response(500)],
+        # 연결하지 못하면 한 번 더 시도한다. 두 번 다 실패했다.
+        "unreachable": [httpx.ConnectError("연결 실패"), httpx.ConnectError("연결 실패")],
+    }[path]
+    at(clock, day(0))
+
+    def replace() -> int:
+        tool.catalog.delete(old_id)
+        # 방금 등록한 상품처럼, 등록할 때의 가격 기록 하나와 오늘 시도한 시각이 있다.
+        new_id = add_item(session_factory, 2002, attempted_at=clock.now())
+        add_snapshot(session_factory, new_id, 500_000, fetched_at=clock.now())
+        return new_id
+
+    run, new_id = collect_while(tool, shop, replace)
+
+    assert new_id == old_id
+    assert set(requested(shop)) == {1001}
+    # 새 상품에는 가격 기록도, 실패 횟수도, 시도한 시각도 남지 않는다.
+    new = stored(session_factory, new_id)
+    assert new.product_no == 2002
+    assert prices(session_factory, new_id) == [500_000]
+    assert new.consecutive_failures == 0
+    assert (new.last_fetch_attempt_at, new.last_fetch_success_at) == (day(0), day(0))
+    # 앞 상품의 가격(999,000원)과 견준 변화를 새 상품의 것으로 알리지도 않는다.
+    assert run.events == ()
+    # 버린 응답은 수집한 것으로도 실패한 것으로도 세지 않는다.
+    assert (run.collected, run.failed) == (0, 0)
+    if path == "unreachable":
+        assert (run.stopped, run.cause) == (True, "unreachable")
+
+
+def test_an_item_deleted_while_the_shop_answers_leaves_no_record(
+    session_factory, clock, shop, tool
+) -> None:
+    doomed = add_item(session_factory, 1001, attempted_at=day(-2))
+    kept = add_item(session_factory, 1002, attempted_at=day(-1))
+    at(clock, day(0))
+
+    run, _ = collect_while(tool, shop, lambda: tool.catalog.delete(doomed))
+
+    # 응답은 버리고, 남은 상품의 수집은 이어 간다.
+    assert requested(shop) == [1001, 1002]
+    assert run == CollectionRun(collected=1)
+    assert stored(session_factory, doomed) is None
+    with session_factory() as session:
+        assert session.scalars(select(PriceSnapshot.item_id)).all() == [kept]
+
+
+def test_an_item_replaced_before_its_turn_is_not_requested(
+    session_factory, clock, shop, tool
+) -> None:
+    """차례를 기다리는 사이에 지워지고 다른 상품이 그 id를 받았다."""
+    add_item(session_factory, 1001, attempted_at=day(-2))
+    second = add_item(session_factory, 1002, attempted_at=day(-1))
+    at(clock, day(0))
+
+    def replace() -> int:
+        tool.catalog.delete(second)
+        return add_item(session_factory, 2002, attempted_at=None)
+
+    run, new_id = collect_while(tool, shop, replace)
+
+    assert new_id == second
+    # 지운 상품의 번호로는 요청하지 않고, 그 요청을 새 상품이 시도한 것으로 남기지도 않는다.
+    assert run == CollectionRun(collected=1)
+    assert requested(shop) == [1001]
+    assert stored(session_factory, new_id).last_fetch_attempt_at is None
+    assert prices(session_factory, new_id) == []
+    # 새 상품은 다음 확인 때 제 번호로 수집한다.
+    assert tool.collect() == CollectionRun(collected=1)
+    assert requested(shop) == [1001, 2002]
+    assert len(prices(session_factory, new_id)) == 1
+
+
+# --- 알릴 만한 변화 (기획서 F-07) ---
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "dropped_by", "restocked"),
+    [
+        pytest.param((100_000, False), (90_000, False), 10_000, False, id="price-drop"),
+        pytest.param((100_000, True), (100_000, False), 0, True, id="restock"),
+        pytest.param((100_000, True), (90_000, False), 10_000, True, id="drop-and-restock"),
+        # 값은 올랐지만 품절이 풀렸다.
+        pytest.param((100_000, True), (120_000, False), 0, True, id="restock-at-a-higher-price"),
+    ],
+)
+@pytest.mark.parametrize("status", [ItemStatus.WISHLIST, ItemStatus.RESERVED])
+def test_a_price_drop_or_a_restock_is_reported(
+    session_factory, clock, shop, tool, status, before, after, dropped_by, restocked
+) -> None:
+    item_id = add_item(session_factory, 1001, attempted_at=day(-1), status=status)
+    add_snapshot(session_factory, item_id, before[0], sold_out=before[1])
+    answer(shop, 1001, after[0], sold_out=after[1])
+
+    at(clock, day(0))
+    run = tool.collect()
+
+    assert run == CollectionRun(collected=1)
+    # 이름은 샵 페이지의 것이 아니라 도구에 저장된 것이다.
+    assert run.events == (
+        PriceEvent(
+            item_id=item_id,
+            name="상품 1001",
+            price=after[0],
+            dropped_by=dropped_by,
+            restocked=restocked,
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        pytest.param((100_000, False), (110_000, False), id="price-rise"),
+        pytest.param((100_000, False), (100_000, True), id="sold-out"),
+        pytest.param((100_000, False), (110_000, True), id="rise-and-sold-out"),
+        pytest.param((100_000, False), (100_000, False), id="no-change"),
+        pytest.param((100_000, True), (100_000, True), id="still-sold-out"),
+        # 품절인 상품은 가격이 내렸어도 살 수 없으므로 알리지 않는다.
+        pytest.param((100_000, True), (99_000, True), id="drop-while-sold-out"),
+        pytest.param((100_000, False), (90_000, True), id="drop-and-sold-out"),
+    ],
+)
+def test_other_changes_are_not_reported(session_factory, clock, shop, tool, before, after) -> None:
+    item_id = add_item(session_factory, 1001, attempted_at=day(-1))
+    add_snapshot(session_factory, item_id, before[0], sold_out=before[1])
+    answer(shop, 1001, after[0], sold_out=after[1])
+
+    at(clock, day(0))
+    run = tool.collect()
+
+    assert run == CollectionRun(collected=1)
+    assert run.events == ()
+    assert prices(session_factory, item_id) == [before[0], after[0]]
+
+
+def test_changes_of_owned_items_are_not_reported(session_factory, clock, shop, tool) -> None:
+    # 보유 상품도 추적을 다시 켜 두면 수집한다. 이미 산 것이라 알리지는 않는다.
+    item_id = add_item(session_factory, 1001, attempted_at=day(-1), status=ItemStatus.OWNED)
+    add_snapshot(session_factory, item_id, 100_000, sold_out=True)
+    answer(shop, 1001, 90_000)
+
+    at(clock, day(0))
+    run = tool.collect()
+
+    assert run == CollectionRun(collected=1)
+    assert run.events == ()
+    assert prices(session_factory, item_id) == [100_000, 90_000]
+
+
+def test_the_first_record_of_an_item_is_not_reported(session_factory, clock, shop, tool) -> None:
+    # 가격 기록이 아직 없는 상품. 견줄 앞 기록이 없다.
+    item_id = add_item(session_factory, 1001, attempted_at=None)
+    answer(shop, 1001, 90_000)
+
+    at(clock, day(0))
+    run = tool.collect()
+
+    assert run == CollectionRun(collected=1)
+    assert run.events == ()
+    assert prices(session_factory, item_id) == [90_000]
+
+
+def test_a_change_is_measured_from_the_record_just_before(
+    session_factory, clock, shop, tool
+) -> None:
+    item_id = add_item(session_factory, 1001, attempted_at=day(-1))
+    add_snapshot(session_factory, item_id, 100_000, sold_out=True, fetched_at=day(-3))
+    add_snapshot(session_factory, item_id, 80_000, fetched_at=day(-2))
+
+    # 등록 때(100,000원, 품절)보다는 싸고 품절도 아니지만, 바로 앞 기록보다는 올랐다.
+    at(clock, day(0))
+    answer(shop, 1001, 90_000)
+    assert tool.collect().events == ()
+
+    # 다음 날 바로 앞 기록(90,000원)보다 5,000원 내렸다.
+    at(clock, day(1))
+    answer(shop, 1001, 85_000)
+    assert tool.collect().events == (
+        PriceEvent(
+            item_id=item_id, name="상품 1001", price=85_000, dropped_by=5_000, restocked=False
+        ),
+    )
+
+    # 그대로인 날에는 어제의 내림을 다시 알리지 않는다.
+    at(clock, day(2))
+    answer(shop, 1001, 85_000)
+    assert tool.collect().events == ()
+
+
+def test_a_run_reports_every_change_in_the_order_collected(
+    session_factory, clock, shop, tool
+) -> None:
+    dropped = add_item(session_factory, 1001, attempted_at=day(-4))
+    risen = add_item(session_factory, 1002, attempted_at=day(-3))
+    failing = add_item(session_factory, 1003, attempted_at=day(-2))
+    restocked = add_item(session_factory, 1004, attempted_at=day(-1))
+    tool.catalog.update(restocked, name="내가 붙인 이름")
+    for item_id in (dropped, risen, failing):
+        add_snapshot(session_factory, item_id, 100_000)
+    add_snapshot(session_factory, restocked, 100_000, sold_out=True)
+    answer(shop, 1001, 70_000)
+    answer(shop, 1002, 130_000)
+    shop.responses.append(httpx.Response(500))
+    answer(shop, 1004, 100_000)
+
+    at(clock, day(0))
+    run = tool.collect()
+
+    assert run == CollectionRun(collected=3, failed=1)
+    assert run.events == (
+        PriceEvent(
+            item_id=dropped, name="상품 1001", price=70_000, dropped_by=30_000, restocked=False
+        ),
+        PriceEvent(
+            item_id=restocked, name="내가 붙인 이름", price=100_000, dropped_by=0, restocked=True
+        ),
+    )
+
+
+@pytest.mark.parametrize("cause", ["refused", "unreachable", "limit"])
+def test_a_stopped_run_still_reports_what_it_saw(
+    session_factory, clock, shop, tool, cause: str
+) -> None:
+    first = add_item(session_factory, 1001, attempted_at=day(-2))
+    second = add_item(session_factory, 1002, attempted_at=day(-1))
+    for item_id in (first, second):
+        add_snapshot(session_factory, item_id, 100_000)
+    at(clock, day(0))
+    answer(shop, 1001, 90_000)
+    if cause == "refused":
+        refuse(shop)
+    elif cause == "unreachable":
+        shop.responses += [httpx.ConnectError("연결 실패"), httpx.ConnectError("연결 실패")]
+    else:
+        with session_factory() as session:
+            session.add_all(FetchLog(requested_at=day(0, 1), status_code=200) for _ in range(99))
+            session.commit()
+
+    run = tool.collect()
+
+    assert run == CollectionRun(collected=1, stopped=True)
+    assert run.cause == cause
+    # 멈추기 전에 수집한 상품의 변화는 담겨 있다.
+    assert run.events == (
+        PriceEvent(
+            item_id=first, name="상품 1001", price=90_000, dropped_by=10_000, restocked=False
+        ),
+    )
+
+
+def test_a_run_with_nothing_to_collect_reports_nothing(session_factory, clock, shop, tool) -> None:
+    item_id = add_item(session_factory, 1001, attempted_at=day(0, 4))
+    add_snapshot(session_factory, item_id, 100_000)
+
+    at(clock, day(0, 9))
+
+    assert tool.collect().events == ()
+    assert shop.requests == []

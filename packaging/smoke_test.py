@@ -4,7 +4,10 @@
 
 실행 파일을 임시 데이터 폴더로 띄우고, 서버가 응답하는지, DB가 만들어졌는지, 화면 파일이
 들어 있는지를 확인한 뒤 끈다. 브라우저를 열지 않고 샵에는 요청을 보내지 않는다.
-표준 라이브러리만 쓴다.
+Windows의 시작 프로그램 등록은 읽기만 하고 바꾸지 않는다. 표준 라이브러리만 쓴다.
+
+Windows용 실행 파일은 실행 창 없이 뜬다. 알림 영역의 아이콘이 올라갔으면 그 메뉴의 `종료`를
+누른 것과 같은 메시지를 보내 꺼지는지도 본다 (기획서 F-07).
 """
 
 from __future__ import annotations
@@ -28,6 +31,12 @@ BASE_URL = f"http://{HOST}:{PORT}"
 APP_NAME = "FigureVault"
 DATA_DIR_ENV = "FIGUREVAULT_DATA_DIR"
 FONT_LICENSE_PATH = "/licenses/NotoSansKR-OFL.txt"
+LOG_FILE_NAME = "figurevault.log"
+# 알림 영역 아이콘의 창 이름과 `종료` 메뉴의 번호. backend/figurevault/desktop/tray.py와 같다.
+TRAY_WINDOW_CLASS = "FigureVaultTray"
+TRAY_QUIT_COMMAND = 2
+WM_COMMAND = 0x0111
+QUIT_TIMEOUT_SECONDS = 20
 # 파일 하나로 묶은 실행 파일은 처음 뜰 때 임시 폴더에 풀리느라 시간이 걸린다.
 STARTUP_TIMEOUT_SECONDS = 90
 
@@ -135,6 +144,66 @@ def run_checks(data_dir: Path, expected_version: str | None) -> None:
         "수집 현황 API가 응답하고 샵에 보낸 요청이 없음",
     )
 
+    # 세 번째 마이그레이션이 만든 결제 기록 표와 수량을 읽는다.
+    status, headers, body = get("/api/backup")
+    backup = json.loads(body)
+    expect(
+        status == 200
+        and backup.get("app") == APP_NAME
+        and backup.get("items") == []
+        and "attachment" in headers.get("content-disposition", ""),
+        "백업 받기가 빈 백업 파일을 내려 줌",
+    )
+
+    # 실행 파일로 떴으므로 자동 실행은 쓸 수 있는 설정이어야 한다(값은 PC마다 다를 수 있다).
+    # 알림은 알림 영역 아이콘이 올라갔을 때만 쓸 수 있다.
+    status, _, body = get("/api/settings")
+    settings = json.loads(body)
+    expect(
+        status == 200 and isinstance(settings.get("autostart"), bool) and "notify" in settings,
+        f"설정 API가 응답하고 자동 실행을 쓸 수 있음 (응답: {settings})",
+    )
+
+    if sys.platform == "win32":
+        # 실행 창이 없으므로 기록은 데이터 폴더의 파일에 남아야 한다.
+        log_file = data_dir / LOG_FILE_NAME
+        expect(
+            log_file.is_file() and log_file.stat().st_size > 0,
+            f"기록 파일({LOG_FILE_NAME})이 데이터 폴더에 남음",
+        )
+
+
+def quit_from_tray(process: subprocess.Popen) -> bool | None:
+    """알림 영역 아이콘의 `종료`를 누른 것과 같은 메시지를 보내 꺼지는지 본다.
+
+    아이콘의 창이 없으면(알림 영역이 없는 세션) None을 돌려준다.
+
+    창은 이름으로만 찾는다. 이 스크립트는 포트가 이미 쓰이고 있으면 시작하지 않으므로,
+    찾은 창은 방금 띄운 실행 파일의 것이다.
+    """
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.FindWindowW.restype = ctypes.c_void_p
+    user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+    user32.PostMessageW.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_uint,
+        ctypes.c_size_t,
+        ctypes.c_ssize_t,
+    ]
+    window = user32.FindWindowW(TRAY_WINDOW_CLASS, None)
+    if not window:
+        return None
+    user32.PostMessageW(window, WM_COMMAND, TRAY_QUIT_COMMAND, 0)
+    try:
+        process.wait(timeout=QUIT_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        return False
+    return True
+
 
 def stop(process: subprocess.Popen) -> None:
     if process.poll() is not None:
@@ -184,6 +253,11 @@ def main() -> int:
         try:
             wait_until_up(process)
             run_checks(data_dir, args.version)
+            quit_worked = quit_from_tray(process)
+            if quit_worked is None:
+                print("  건너뜀: 알림 영역 아이콘이 없어 `종료`는 확인하지 못함")
+            else:
+                expect(quit_worked, "알림 영역 아이콘의 `종료`로 프로그램이 꺼짐")
         except CheckFailed as failure:
             print(f"실패: {failure}", file=sys.stderr)
             return 1

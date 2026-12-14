@@ -1,6 +1,6 @@
 """도구 안에서 쓰는 오류.
 
-`code`는 API 정의(docs/api.md 5장)의 오류 코드와 같다. 화면에 보일 문구와 HTTP 상태는
+`code`는 API 정의(docs/api.md 7장)의 오류 코드와 같다. 화면에 보일 문구와 HTTP 상태는
 뷰(views/error_view.py)가 정한다.
 """
 
@@ -30,6 +30,34 @@ class TrackingLimitReached(AppError):
 
 class ItemNotFound(AppError):
     code = "item_not_found"
+
+
+class PurchaseNotFound(AppError):
+    code = "purchase_not_found"
+
+
+class PurchaseLimitReached(AppError):
+    code = "purchase_limit"
+
+
+class InvalidBackup(AppError):
+    """백업 파일의 형식이나 값이 맞지 않음. 어느 값인지는 `detail`에만 남긴다."""
+
+    code = "invalid_backup"
+
+
+class BackupTooNew(AppError):
+    code = "backup_too_new"
+
+
+class BackupTooLarge(AppError):
+    code = "backup_too_large"
+
+
+class NotAvailable(AppError):
+    """지금 실행 방식에서는 쓸 수 없는 설정."""
+
+    code = "not_available"
 
 
 class ProductNotFound(AppError):

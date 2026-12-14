@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "figurevault"
-version = "0.1.0"
+version = "0.2.0"
 description = "매니아하우스 피규어 판매가를 기록하는 개인용 도구"
 requires-python = ">=3.11"
 dependencies = [
@@ -34,6 +34,7 @@ figurevault = [
     "migrations/*.py",
     "migrations/*.mako",
     "migrations/versions/*.py",
+    "desktop/*.ico",
     "static/**/*",
 ]
 

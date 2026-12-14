@@ -17,6 +17,7 @@ ROOT = Path(SPECPATH).resolve().parent
 BACKEND = ROOT / "backend"
 PACKAGE = BACKEND / "figurevault"
 STATIC = PACKAGE / "static"
+ICON = PACKAGE / "desktop" / "figurevault.ico"
 MIGRATIONS = PACKAGE / "migrations"
 
 if not (STATIC / "index.html").is_file():
@@ -34,6 +35,8 @@ datas = [(str(path), str(Path("figurevault/static") / path.relative_to(STATIC).p
          for path in sorted(STATIC.rglob("*")) if path.is_file()]
 datas += _files(MIGRATIONS, ("*.py", "*.mako"), "figurevault/migrations")
 datas += _files(MIGRATIONS / "versions", ("*.py",), "figurevault/migrations/versions")
+# 알림 영역 아이콘은 실행 중에 파일로 읽는다.
+datas += [(str(ICON), "figurevault/desktop")]
 
 # 이름을 문자열로 불러오는 모듈은 분석에 잡히지 않으므로 직접 적는다.
 hiddenimports = [
@@ -67,8 +70,10 @@ exe = EXE(
     a.datas,
     [],
     name="FigureVault",
-    # 실행 창에 주소와 오류가 찍히고, 창을 닫으면 프로그램이 끝난다.
-    console=True,
+    # 실행 창 없이 뜬다. 알림 영역의 아이콘으로 화면을 열고 끈다 (기획서 F-07).
+    # 기록은 데이터 폴더의 figurevault.log에 남는다.
+    console=False,
+    icon=str(ICON),
     # 압축 도구(UPX)로 줄인 실행 파일은 백신이 의심 파일로 보는 일이 잦아 쓰지 않는다.
     upx=False,
     strip=False,

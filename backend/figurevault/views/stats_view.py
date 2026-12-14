@@ -15,18 +15,26 @@ class StatusTotalView(BaseModel):
     amount: int
 
 
+class ReservedTotalView(BaseModel):
+    """예약: `amount`는 낸 돈을 뺀 남은 금액이다."""
+
+    count: int
+    amount: int
+    paid_amount: int
+
+
 class WantedView(BaseModel):
-    """살 것: 위시리스트와 예약."""
+    """살 것: 위시리스트와 예약. 개수는 수량을 더한 값이다."""
 
     amount: int
-    # 등록 때 대비 변동을 더한 값. 내렸으면 음수다.
+    # 등록 때 대비 변동에 수량을 곱해 더한 값. 내렸으면 음수다.
     change: int
     wishlist: StatusTotalView
-    reserved: StatusTotalView
+    reserved: ReservedTotalView
 
 
 class OwnedView(BaseModel):
-    """산 것: 보유. 구매금액을 적지 않은 상품은 개수에만 들어간다."""
+    """산 것: `count`는 보유 수량, 금액은 예약과 보유 상품의 결제 기록을 더한 값이다."""
 
     count: int
     amount: int
@@ -37,7 +45,7 @@ class YearSpendingView(BaseModel):
     year: int
     amount: int
     count: int
-    # 1월부터 12월까지의 구매금액 12개.
+    # 1월부터 12월까지 낸 돈 12개.
     months: list[int]
 
 
@@ -56,9 +64,9 @@ class CollectionView(BaseModel):
 class StatsView(BaseModel):
     wanted: WantedView
     owned: OwnedView
-    # 살 것 가운데 가격이 등록 때와 다르거나 품절인 상품.
+    # 살 것 가운데 등록 때나 7일 전과 견줘 가격이 다르거나 품절·재입고인 상품.
     changed_items: list[ItemView]
-    # 연도별 지출. 구매가 있는 해만 있고 최근 해가 앞에 온다.
+    # 연도별 지출. 결제가 있는 해만 있고 최근 해가 앞에 온다.
     spending: list[YearSpendingView]
     collection: CollectionView
 
@@ -77,7 +85,9 @@ def render_stats(
             amount=wishlist.amount + reserved.amount,
             change=overview.wanted_change,
             wishlist=_total(wishlist),
-            reserved=_total(reserved),
+            reserved=ReservedTotalView(
+                count=reserved.count, amount=reserved.amount, paid_amount=reserved.paid_amount
+            ),
         ),
         owned=OwnedView(
             count=overview.by_status[ItemStatus.OWNED].count,

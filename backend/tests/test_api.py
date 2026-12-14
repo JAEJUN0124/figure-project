@@ -25,7 +25,7 @@ from figurevault.errors import (
     SearchParseFailed,
     ShopRefused,
 )
-from figurevault.models import FetchLog, Item, ItemStatus, PriceSnapshot
+from figurevault.models import FetchLog, Item, ItemStatus, PriceSnapshot, Purchase
 from figurevault.services.page_parser import ProductInfo
 from figurevault.services.search_parser import SearchHit, SearchPage
 from tests.pages import product_page, search_page, search_row
@@ -123,6 +123,43 @@ def add_price(settings: Settings, item_id: int, price: int, *, sold_out: bool = 
         session.commit()
 
 
+def add_old_item(
+    settings: Settings,
+    product_no: int,
+    history: list[tuple[float, int, bool]],
+    *,
+    status: ItemStatus = ItemStatus.WISHLIST,
+    quantity: int = 1,
+) -> int:
+    """오래전에 등록해 수집해 온 상품을 흉내 낸다.
+
+    `history`는 (며칠 전, 가격, 품절 여부)이고 오래된 것부터 적는다. 비우면 가격을 모르는
+    상품이 된다.
+    """
+    now = utcnow()
+    times = [now - timedelta(days=days_ago) for days_ago, _, _ in history]
+    with db(settings) as session:
+        item = Item(
+            product_no=product_no,
+            name=f"오래된 상품 {product_no}",
+            status=status,
+            tracking=True,
+            quantity=quantity,
+            last_fetch_success_at=times[-1] if times else None,
+            last_fetch_attempt_at=times[-1] if times else None,
+            consecutive_failures=0,
+            created_at=times[0] if times else now,
+        )
+        session.add(item)
+        session.flush()
+        session.add_all(
+            PriceSnapshot(item_id=item.id, fetched_at=fetched_at, price=price, sold_out=sold_out)
+            for fetched_at, (_, price, sold_out) in zip(times, history, strict=True)
+        )
+        session.commit()
+        return item.id
+
+
 def settings_of(client: TestClient) -> Settings:
     return client.app.state.settings
 
@@ -154,7 +191,7 @@ def test_health(client: TestClient) -> None:
     response = client.get("/api/health")
 
     assert response.status_code == 200
-    assert response.json() == {"app": "FigureVault", "version": "0.1.0"}
+    assert response.json() == {"app": "FigureVault", "version": "0.2.0"}
 
 
 def test_collector_status(client: TestClient, fetcher: FakeFetcher) -> None:
@@ -181,7 +218,7 @@ def test_stats_of_an_empty_list(client: TestClient) -> None:
             "amount": 0,
             "change": 0,
             "wishlist": {"count": 0, "amount": 0},
-            "reserved": {"count": 0, "amount": 0},
+            "reserved": {"count": 0, "amount": 0, "paid_amount": 0},
         },
         "owned": {"count": 0, "amount": 0, "this_year_amount": 0},
         "changed_items": [],
@@ -212,7 +249,7 @@ def test_stats_add_up_items_by_status(client: TestClient, fetcher: FakeFetcher) 
         "amount": 10010 + 10020 + 10030,
         "change": 0,
         "wishlist": {"count": 2, "amount": 10010 + 10020},
-        "reserved": {"count": 1, "amount": 10030},
+        "reserved": {"count": 1, "amount": 10030, "paid_amount": 0},
     }
     # 보유로 바꾼 상품은 살 것에서 빠지고 추적도 꺼진다.
     assert stats["owned"] == {"count": 1, "amount": 0, "this_year_amount": 0}
@@ -283,15 +320,23 @@ def test_register_fills_name_price_and_stock(client: TestClient, fetcher: FakeFe
         "price",
         "sold_out",
         "first_price",
+        "first_sold_out",
+        "week_ago_price",
+        "week_ago_sold_out",
         "lowest_price",
         "data_status",
-        "purchase_price",
-        "purchase_date",
+        "quantity",
+        "paid_amount",
         "last_fetched_at",
         "created_at",
     }
-    assert item["first_price"] == item["lowest_price"] == 268_130
+    # 가격 기록이 하나뿐이라 등록 때, 7일 전, 최저가가 모두 지금 값이다.
+    assert item["first_price"] == item["week_ago_price"] == item["lowest_price"] == 268_130
+    assert item["first_sold_out"] is False
+    assert item["week_ago_sold_out"] is False
     assert item["data_status"] == "ok"
+    assert item["quantity"] == 1
+    assert item["paid_amount"] == 0
     assert fetcher.calls == [26813]
 
     listing = client.get("/api/items").json()
@@ -535,21 +580,21 @@ def test_update_unknown_item(client: TestClient) -> None:
         {"tracking": None},
         {"price": 1},
         {"product_no": 5},
-        {"purchase_price": -1},
-        {"purchase_price": 100_000_001},
-        {"purchase_price": "330000"},
-        {"purchase_price": 330000.5},
-        {"purchase_price": True},
-        {"purchase_date": "2026-13-01"},
-        {"purchase_date": "2026-02-30"},
-        {"purchase_date": "20261103"},
-        {"purchase_date": "2026-11-03T00:00:00"},
-        {"purchase_date": 20261103},
-        {"purchase_date": "1999-12-31"},
-        {"purchase_date": (date.today() + timedelta(days=2)).isoformat()},
+        {"quantity": 0},
+        {"quantity": -1},
+        {"quantity": 100},
+        {"quantity": "2"},
+        {"quantity": 2.5},
+        {"quantity": True},
+        {"quantity": None},
+        # 결제 기록은 이 요청으로 바꾸지 않는다.
+        {"purchase_price": 330_000},
+        {"purchase_date": "2026-11-03"},
+        {"paid_amount": 330_000},
+        {"purchases": [{"amount": 330_000, "date": "2026-11-03"}]},
         # 하나라도 틀리면 함께 보낸 다른 값도 저장하지 않는다.
-        {"name": "새 이름", "purchase_price": -1},
-        {"purchase_price": 1000, "purchase_date": "1999-12-31"},
+        {"name": "새 이름", "quantity": 0},
+        {"quantity": 2, "status": "sold"},
     ],
 )
 def test_update_validates_body(client: TestClient, changes: dict) -> None:
@@ -579,117 +624,600 @@ def test_unknown_api_address(client: TestClient) -> None:
     assert response.json()["error"]["code"] == "not_found"
 
 
-def test_delete_is_not_offered(client: TestClient) -> None:
-    item = register(client, 1001).json()
+def test_deleting_every_item_at_once_is_not_offered(client: TestClient) -> None:
+    register(client, 1001)
 
-    response = client.delete(f"/api/items/{item['id']}", headers=ORIGIN)
+    response = client.delete("/api/items", headers=ORIGIN)
 
     assert response.status_code == 405
+    assert response.json()["error"]["code"] == "method_not_allowed"
     assert len(client.get("/api/items").json()["items"]) == 1
 
 
-# --- 구매 기록과 지출 ---
+# --- 수량 ---
 
 
-def test_purchase_record_is_saved(client: TestClient) -> None:
+def test_quantity_starts_at_one_and_can_be_changed(client: TestClient) -> None:
     item = register(client, 1001).json()
-    assert (item["purchase_price"], item["purchase_date"]) == (None, None)
-    patch(client, item["id"], status="owned")
+    assert item["quantity"] == 1
 
-    response = patch(client, item["id"], purchase_price=330_000, purchase_date="2026-11-03")
+    for quantity in (2, 99, 1):
+        response = patch(client, item["id"], quantity=quantity)
+
+        assert response.status_code == 200
+        assert response.json() == {**item, "quantity": quantity}
+        assert client.get("/api/items").json()["items"] == [response.json()]
+
+
+def test_quantity_changes_along_with_other_values(client: TestClient) -> None:
+    item = register(client, 1001).json()
+
+    updated = patch(client, item["id"], status="owned", quantity=3).json()
+
+    assert updated == {
+        **item,
+        "status": "owned",
+        "tracking": False,
+        "data_status": "untracked",
+        "quantity": 3,
+    }
+
+
+# --- 결제 기록 ---
+
+PAID_ON = "2026-10-02"
+
+
+def pay(client: TestClient, item_id: int, amount: int, paid_on: str = PAID_ON) -> httpx.Response:
+    return client.post(
+        f"/api/items/{item_id}/purchases", json={"amount": amount, "date": paid_on}, headers=ORIGIN
+    )
+
+
+def unpay(client: TestClient, item_id: int, purchase_id: int) -> httpx.Response:
+    return client.delete(f"/api/items/{item_id}/purchases/{purchase_id}", headers=ORIGIN)
+
+
+def detail_of(client: TestClient, item_id: int) -> dict:
+    return client.get(f"/api/items/{item_id}").json()
+
+
+def payment(**changes) -> dict:
+    return {"amount": 30_000, "date": PAID_ON, **changes}
+
+
+def test_payment_is_added(client: TestClient) -> None:
+    item = register(client, 1001).json()
+    assert item["paid_amount"] == 0
+    owned = patch(client, item["id"], status="owned").json()
+
+    response = pay(client, item["id"], 330_000, "2026-11-03")
+
+    assert response.status_code == 201
+    body = response.json()
+    assert set(body) == {"item", "purchases"}
+    assert body["item"] == {**owned, "paid_amount": 330_000}
+    [purchase] = body["purchases"]
+    assert purchase == {"id": purchase["id"], "amount": 330_000, "date": "2026-11-03"}
+    assert type(purchase["id"]) is int
+    # 목록과 상세도 같은 값을 준다.
+    assert client.get("/api/items").json()["items"] == [body["item"]]
+    detail = detail_of(client, item["id"])
+    assert detail["item"] == body["item"]
+    assert detail["purchases"] == body["purchases"]
+
+
+def test_payment_accepts_the_ends_of_its_ranges(client: TestClient) -> None:
+    item = register(client, 1001).json()
+    today = date.today().isoformat()
+
+    # 0원(받은 것)과 오늘 날짜, 1억 원과 2000년 1월 1일도 받는다.
+    assert pay(client, item["id"], 0, today).status_code == 201
+    response = pay(client, item["id"], 100_000_000, "2000-01-01")
+
+    assert response.status_code == 201
+    body = response.json()
+    assert [(entry["amount"], entry["date"]) for entry in body["purchases"]] == [
+        (100_000_000, "2000-01-01"),
+        (0, today),
+    ]
+    assert body["item"]["paid_amount"] == 100_000_000
+
+
+def test_payment_is_removed(client: TestClient, settings: Settings) -> None:
+    item = register(client, 1001).json()
+    deposit = pay(client, item["id"], 30_000, "2026-10-02").json()["purchases"][0]
+    added = pay(client, item["id"], 100_000, "2026-11-20").json()
+    balance = added["purchases"][1]
+    assert added["item"]["paid_amount"] == 130_000
+
+    response = unpay(client, item["id"], deposit["id"])
 
     assert response.status_code == 200
-    updated = response.json()
-    assert updated["purchase_price"] == 330_000
-    assert updated["purchase_date"] == "2026-11-03"
-    assert updated["status"] == "owned"
-    assert client.get("/api/items").json()["items"] == [updated]
+    body = response.json()
+    assert set(body) == {"item", "purchases"}
+    assert body["purchases"] == [balance]
+    assert body["item"] == {**added["item"], "paid_amount": 100_000}
+    assert detail_of(client, item["id"])["purchases"] == [balance]
+    assert count(settings, Purchase) == 1
+    # 이미 지운 것을 다시 지울 수는 없다.
+    assert unpay(client, item["id"], deposit["id"]).json()["error"]["code"] == "purchase_not_found"
 
 
-def test_purchase_fields_can_be_sent_one_at_a_time(client: TestClient) -> None:
+def test_payments_come_in_the_order_they_were_paid(client: TestClient) -> None:
+    item = register(client, 1001).json()
+    # 적은 순서는 잔금, 예약금, 잔금과 같은 날 한 건 더, 그보다 앞선 해의 한 건이다.
+    written = [
+        (100_000, "2026-11-20"),
+        (30_000, "2026-10-02"),
+        (5_000, "2026-11-20"),
+        (7_000, "2025-12-31"),
+    ]
+    for amount, paid_on in written:
+        body = pay(client, item["id"], amount, paid_on).json()
+
+    # 낸 날이 이른 것이 앞에 오고, 같은 날이면 먼저 적은 것이 앞이다.
+    expected = [
+        (7_000, "2025-12-31"),
+        (30_000, "2026-10-02"),
+        (100_000, "2026-11-20"),
+        (5_000, "2026-11-20"),
+    ]
+    assert [(entry["amount"], entry["date"]) for entry in body["purchases"]] == expected
+    assert detail_of(client, item["id"])["purchases"] == body["purchases"]
+    assert body["item"]["paid_amount"] == 142_000
+    assert len({entry["id"] for entry in body["purchases"]}) == 4
+
+
+def test_payments_survive_status_changes(client: TestClient) -> None:
     item = register(client, 1001).json()
 
-    patch(client, item["id"], purchase_price=0)
-    updated = patch(client, item["id"], purchase_date=date.today().isoformat()).json()
+    # 상태와 상관없이 저장한다. 위시리스트 상품의 결제는 산 것에 더하지 않는다.
+    response = pay(client, item["id"], 330_000, "2026-11-03")
+    assert response.status_code == 201
+    saved = response.json()["purchases"]
+    assert client.get("/api/stats").json()["owned"]["amount"] == 0
 
-    # 0원(받은 것)과 오늘 날짜도 받는다.
-    assert updated["purchase_price"] == 0
-    assert updated["purchase_date"] == date.today().isoformat()
+    for status, counted in [("reserved", True), ("owned", True), ("wishlist", False)]:
+        updated = patch(client, item["id"], status=status).json()
+
+        assert updated["status"] == status
+        assert updated["paid_amount"] == 330_000
+        assert detail_of(client, item["id"])["purchases"] == saved
+        stats = client.get("/api/stats").json()
+        assert stats["owned"]["amount"] == (330_000 if counted else 0)
+        assert [year["amount"] for year in stats["spending"]] == ([330_000] if counted else [])
 
 
-def test_purchase_record_is_cleared_with_null(client: TestClient) -> None:
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"amount": 30_000},
+        {"date": PAID_ON},
+        payment(amount=-1),
+        payment(amount=100_000_001),
+        payment(amount="30000"),
+        payment(amount=30000.5),
+        payment(amount=True),
+        payment(amount=None),
+        payment(date="2026-13-01"),
+        payment(date="2026-02-30"),
+        payment(date="20261002"),
+        payment(date="2026-10-2"),
+        payment(date="2026-10-02T00:00:00"),
+        payment(date=20261002),
+        payment(date=None),
+        payment(date="1999-12-31"),
+        payment(date=(date.today() + timedelta(days=2)).isoformat()),
+        # 모르는 속성은 받지 않는다.
+        payment(memo="예약금"),
+        payment(id=5),
+        payment(item_id=5),
+        [],
+        [payment()],
+        "text",
+    ],
+)
+def test_payment_validates_body(client: TestClient, settings: Settings, body) -> None:
     item = register(client, 1001).json()
-    patch(client, item["id"], purchase_price=330_000, purchase_date="2026-11-03")
 
-    updated = patch(client, item["id"], purchase_price=None, purchase_date=None).json()
+    response = client.post(f"/api/items/{item['id']}/purchases", json=body, headers=ORIGIN)
 
-    assert (updated["purchase_price"], updated["purchase_date"]) == (None, None)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+    assert count(settings, Purchase) == 0
+    assert client.get("/api/items").json()["items"] == [item]
 
 
-def test_purchase_record_survives_status_changes(client: TestClient) -> None:
+@pytest.mark.parametrize("bad_id", ["abc", "0", "-1", "1.5", "99999999999"])
+def test_payment_validates_ids(client: TestClient, bad_id: str) -> None:
     item = register(client, 1001).json()
-    patch(client, item["id"], status="owned", purchase_price=330_000, purchase_date="2026-11-03")
+    kept = pay(client, item["id"], 30_000).json()["purchases"][0]
 
-    updated = patch(client, item["id"], status="wishlist").json()
+    responses = [
+        client.post(f"/api/items/{bad_id}/purchases", json=payment(), headers=ORIGIN),
+        client.delete(f"/api/items/{bad_id}/purchases/{kept['id']}", headers=ORIGIN),
+        client.delete(f"/api/items/{item['id']}/purchases/{bad_id}", headers=ORIGIN),
+    ]
 
-    assert updated["purchase_price"] == 330_000
-    assert updated["purchase_date"] == "2026-11-03"
-    # 보유가 아닌 상품의 구매 기록은 산 것에 더하지 않는다.
-    assert client.get("/api/stats").json()["owned"] == {
-        "count": 0,
-        "amount": 0,
-        "this_year_amount": 0,
+    for response in responses:
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "validation_error"
+    assert detail_of(client, item["id"])["purchases"] == [kept]
+
+
+@pytest.mark.parametrize("headers", [{}, {"Origin": "https://evil.example"}, {"Origin": "null"}])
+def test_payments_from_another_origin_are_refused(client: TestClient, headers: dict) -> None:
+    item = register(client, 1001).json()
+    kept = pay(client, item["id"], 30_000).json()["purchases"][0]
+
+    added = client.post(f"/api/items/{item['id']}/purchases", json=payment(), headers=headers)
+    removed = client.delete(f"/api/items/{item['id']}/purchases/{kept['id']}", headers=headers)
+
+    for response in (added, removed):
+        assert response.status_code == 403
+        assert response.json()["error"]["code"] == "forbidden"
+    assert detail_of(client, item["id"])["purchases"] == [kept]
+
+
+def test_an_item_holds_fifty_payments(client: TestClient) -> None:
+    item = register(client, 1001).json()
+    other = register(client, 1002).json()
+    for n in range(50):
+        assert pay(client, item["id"], 1_000 + n).status_code == 201
+
+    response = pay(client, item["id"], 1)
+
+    assert response.status_code == 409
+    assert response.json() == {
+        "error": {
+            "code": "purchase_limit",
+            "message": "결제 기록은 상품마다 50건까지 적을 수 있습니다.",
+        }
     }
+    saved = detail_of(client, item["id"])["purchases"]
+    assert [entry["amount"] for entry in saved] == [1_000 + n for n in range(50)]
+    # 한도는 상품마다 따로 센다.
+    assert pay(client, other["id"], 1).status_code == 201
+    # 한 건을 지우면 다시 적을 수 있다.
+    assert unpay(client, item["id"], saved[0]["id"]).status_code == 200
+    assert pay(client, item["id"], 1).status_code == 201
+    assert len(detail_of(client, item["id"])["purchases"]) == 50
 
 
-def test_stats_add_up_what_was_bought(client: TestClient) -> None:
-    """단계 3의 완료 기준: 보유로 바꾼 상품의 구매금액이 통계에 합산된다."""
+def test_removing_a_payment_the_item_does_not_have(client: TestClient) -> None:
+    item = register(client, 1001).json()
+    other = register(client, 1002).json()
+    mine = pay(client, item["id"], 10_000).json()["purchases"][0]
+    others = pay(client, other["id"], 30_000).json()["purchases"][0]
+
+    # 없는 결제 id와, 다른 상품의 결제 id.
+    for purchase_id in (999, others["id"]):
+        response = unpay(client, item["id"], purchase_id)
+
+        assert response.status_code == 404
+        assert response.json() == {
+            "error": {
+                "code": "purchase_not_found",
+                "message": "결제 기록을 찾을 수 없습니다. 화면을 새로 고쳐 주세요.",
+            }
+        }
+    assert detail_of(client, item["id"])["purchases"] == [mine]
+    assert detail_of(client, other["id"])["purchases"] == [others]
+
+
+def test_payments_of_an_unknown_item(client: TestClient, settings: Settings) -> None:
+    item = register(client, 1001).json()
+    kept = pay(client, item["id"], 30_000).json()["purchases"][0]
+
+    # 없는 상품이면 결제 id가 있는 것이어도 상품을 찾을 수 없다고 답한다.
+    for response in (pay(client, 999, 30_000), unpay(client, 999, kept["id"])):
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "item_not_found"
+    assert count(settings, Purchase) == 1
+
+
+# --- 삭제 ---
+
+
+def delete(client: TestClient, item_id: int) -> httpx.Response:
+    return client.delete(f"/api/items/{item_id}", headers=ORIGIN)
+
+
+def test_delete_removes_the_item_with_its_records(client: TestClient, settings: Settings) -> None:
+    doomed = register(client, 1001).json()
+    kept = register(client, 1002).json()
+    for item in (doomed, kept):
+        add_price(settings, item["id"], 9_000)
+        pay(client, item["id"], 30_000)
+
+    response = delete(client, doomed["id"])
+
+    assert response.status_code == 204
+    assert response.content == b""
+    listing = client.get("/api/items").json()
+    assert [item["product_no"] for item in listing["items"]] == [1002]
+    assert listing["tracked_count"] == 1
+    gone = client.get(f"/api/items/{doomed['id']}")
+    assert gone.status_code == 404
+    assert gone.json()["error"]["code"] == "item_not_found"
+    # 가격 기록과 결제 기록의 행도 함께 지워진다. 다른 상품의 기록은 그대로다.
+    with db(settings) as session:
+        assert session.scalars(select(Item.id)).all() == [kept["id"]]
+        assert session.scalars(select(PriceSnapshot.item_id)).all() == [kept["id"]] * 2
+        assert session.scalars(select(Purchase.item_id)).all() == [kept["id"]]
+    assert len(detail_of(client, kept["id"])["history"]) == 2
+
+
+def test_deleted_item_leaves_the_totals(client: TestClient, settings: Settings) -> None:
+    empty = client.get("/api/stats").json()
+    item = register(client, 1001).json()
+    add_price(settings, item["id"], 9_000, sold_out=True)
+    patch(client, item["id"], status="reserved", quantity=3)
+    pay(client, item["id"], 5_000)
+
+    assert delete(client, item["id"]).status_code == 204
+
+    stats = client.get("/api/stats").json()
+    # 오늘 샵에 보낸 요청 수만 남는다.
+    assert stats == {**empty, "collection": {**empty["collection"], "requests_today": 1}}
+
+
+def test_delete_unknown_item(client: TestClient) -> None:
+    item = register(client, 1001).json()
+
+    response = delete(client, 999)
+
+    assert response.status_code == 404
+    assert response.json() == {
+        "error": {
+            "code": "item_not_found",
+            "message": "상품을 찾을 수 없습니다. 목록을 새로 고쳐 주세요.",
+        }
+    }
+    assert len(client.get("/api/items").json()["items"]) == 1
+    # 이미 지운 상품을 다시 지워도 같다.
+    assert delete(client, item["id"]).status_code == 204
+    assert delete(client, item["id"]).json()["error"]["code"] == "item_not_found"
+
+
+@pytest.mark.parametrize("headers", [{}, {"Origin": "https://evil.example"}, {"Origin": "null"}])
+def test_delete_from_another_origin_is_refused(
+    client: TestClient, settings: Settings, headers: dict
+) -> None:
+    item = register(client, 1001).json()
+    pay(client, item["id"], 30_000)
+
+    response = client.delete(f"/api/items/{item['id']}", headers=headers)
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "forbidden"
+    assert client.get("/api/items").json()["items"][0]["paid_amount"] == 30_000
+    assert count(settings, PriceSnapshot) == 1
+
+
+@pytest.mark.parametrize("item_id", ["abc", "0", "-1", "1.5", "99999999999999999999"])
+def test_delete_validates_id(client: TestClient, item_id: str) -> None:
+    register(client, 1001)
+
+    response = client.delete(f"/api/items/{item_id}", headers=ORIGIN)
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+    assert len(client.get("/api/items").json()["items"]) == 1
+
+
+def test_deleted_item_can_be_registered_again(
+    client: TestClient, fetcher: FakeFetcher, settings: Settings
+) -> None:
+    item = register(client, 1001).json()
+    add_price(settings, item["id"], 9_000, sold_out=True)
+    patch(client, item["id"], name="내가 붙인 이름", status="reserved", quantity=3)
+    pay(client, item["id"], 30_000)
+    delete(client, item["id"])
+
+    response = register(client, 1001)
+
+    assert response.status_code == 201
+    again = response.json()
+    # 새로 등록한 상품이다. 앞의 이름, 상태, 수량, 기록을 물려받지 않는다.
+    assert again["product_no"] == 1001
+    assert again["name"] == "시험용 피규어 1001"
+    assert (again["status"], again["tracking"], again["quantity"]) == ("wishlist", True, 1)
+    assert again["paid_amount"] == 0
+    assert again["price"] == again["first_price"] == again["lowest_price"] == 10_010
+    assert again["sold_out"] is False
+    detail = detail_of(client, again["id"])
+    assert [entry["price"] for entry in detail["history"]] == [10_010]
+    assert detail["purchases"] == []
+    assert client.get("/api/items").json()["items"] == [again]
+    assert fetcher.calls == [1001, 1001]
+
+
+def test_delete_does_not_ask_the_shop(client: TestClient, fetcher: FakeFetcher) -> None:
+    item = register(client, 1001).json()
+
+    delete(client, item["id"])
+
+    assert fetcher.calls == [1001]
+    assert fetcher.searches == []
+    assert client.get("/api/collector").json()["requests_today"] == 1
+
+
+def test_delete_keeps_the_count_of_todays_requests(settings: Settings) -> None:
+    """지운 상품을 등록하느라 보낸 요청도 오늘 보낸 요청이다. 요청 기록은 건드리지 않는다."""
+
+    def shop(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=product_page(int(request.url.params["product_no"])))
+
+    app = create_app(settings, transport=httpx.MockTransport(shop))
+    with TestClient(app, base_url=BASE_URL) as client:
+        item = register(client, 26813).json()
+        before = client.get("/api/collector").json()
+        response = delete(client, item["id"])
+        after = client.get("/api/collector").json()
+
+    assert response.status_code == 204
+    assert before["requests_today"] == 1
+    assert after == before
+    assert count(settings, FetchLog) == 1
+    assert count(settings, Item) == 0
+    assert count(settings, PriceSnapshot) == 0
+
+
+def test_delete_frees_a_tracking_place(
+    client: TestClient, fetcher: FakeFetcher, settings: Settings
+) -> None:
+    add_tracked_items(settings, 49)
+    item = register(client, 1001).json()
+    assert register(client, 1002).json()["error"]["code"] == "tracking_limit"
+
+    delete(client, item["id"])
+
+    assert client.get("/api/items").json()["tracked_count"] == 49
+    assert client.get("/api/stats").json()["collection"]["tracked_count"] == 49
+    assert register(client, 1002).status_code == 201
+    assert fetcher.calls == [1001, 1002]
+
+
+# --- 통계: 수량과 결제 기록 ---
+
+
+def test_stats_multiply_prices_by_quantity(client: TestClient, settings: Settings) -> None:
+    # 가짜 수집기는 가격을 상품 번호의 10배로 준다.
+    ids = {no: register(client, no).json()["id"] for no in (1001, 1002, 1003)}
+    patch(client, ids[1001], quantity=3)
+    patch(client, ids[1002], status="reserved", quantity=2)
+    patch(client, ids[1003], status="owned", quantity=4)
+    add_price(settings, ids[1001], 10_010 - 1_000)
+    add_price(settings, ids[1002], 10_020 + 500)
+    add_price(settings, ids[1003], 10_030 + 9_000)  # 이미 산 상품의 변동은 세지 않는다.
+
+    stats = client.get("/api/stats").json()
+
+    assert stats["wanted"] == {
+        "amount": 9_010 * 3 + 10_520 * 2,
+        "change": -1_000 * 3 + 500 * 2,
+        "wishlist": {"count": 3, "amount": 9_010 * 3},
+        "reserved": {"count": 2, "amount": 10_520 * 2, "paid_amount": 0},
+    }
+    assert stats["owned"] == {"count": 4, "amount": 0, "this_year_amount": 0}
+
+
+def test_stats_take_what_a_reservation_has_paid_off_what_is_left(client: TestClient) -> None:
+    ids = {no: register(client, no).json()["id"] for no in (1001, 1002, 1003)}
+    patch(client, ids[1001], status="reserved", quantity=2)
+    patch(client, ids[1002], status="reserved")
+    # 예약금을 두 번에 나눠 냈다.
+    pay(client, ids[1001], 5_000)
+    pay(client, ids[1001], 3_000)
+    # 위시리스트 상품에 적어 둔 결제는 살 것에서 빼지 않고 산 것에도 더하지 않는다.
+    pay(client, ids[1003], 4_000)
+
+    stats = client.get("/api/stats").json()
+
+    left = 10_010 * 2 - 8_000
+    assert stats["wanted"] == {
+        "amount": left + 10_020 + 10_030,
+        "change": 0,
+        "wishlist": {"count": 1, "amount": 10_030},
+        "reserved": {"count": 3, "amount": left + 10_020, "paid_amount": 8_000},
+    }
+    # 예약 상품이 낸 돈은 산 것에 들어간다. 보유 수량은 그대로 0이다.
+    assert stats["owned"]["count"] == 0
+    assert stats["owned"]["amount"] == 8_000
+
+
+def test_reservation_paid_more_than_its_price_has_nothing_left(client: TestClient) -> None:
+    ids = {no: register(client, no).json()["id"] for no in (1001, 1002)}
+    patch(client, ids[1001], status="reserved", quantity=2)
+    patch(client, ids[1002], status="reserved")
+    # 가격 × 수량(20,020원)보다 5,000원을 더 냈다.
+    pay(client, ids[1001], 10_010 * 2 + 5_000)
+
+    stats = client.get("/api/stats").json()
+
+    # 남은 금액은 상품마다 0보다 작아지지 않는다. 더 낸 돈이 다른 예약의 남은 금액을 깎지 않는다.
+    assert stats["wanted"]["reserved"] == {
+        "count": 3,
+        "amount": 10_020,
+        "paid_amount": 10_010 * 2 + 5_000,
+    }
+    assert stats["wanted"]["amount"] == 10_020
+    assert stats["owned"]["amount"] == 10_010 * 2 + 5_000
+
+
+def test_stats_count_items_without_a_price_by_quantity_only(
+    client: TestClient, settings: Settings
+) -> None:
+    add_old_item(settings, 5001, [], quantity=3)
+    reserved = add_old_item(settings, 5002, [], status=ItemStatus.RESERVED, quantity=2)
+    pay(client, reserved, 1_000)
+
+    stats = client.get("/api/stats").json()
+
+    assert stats["wanted"] == {
+        "amount": 0,
+        "change": 0,
+        "wishlist": {"count": 3, "amount": 0},
+        "reserved": {"count": 2, "amount": 0, "paid_amount": 1_000},
+    }
+    assert stats["changed_items"] == []
+
+
+def test_stats_add_up_what_was_paid(client: TestClient) -> None:
+    """단계 3의 완료 기준을 잇는다: 예약과 보유 상품에 낸 돈이 통계에 합산된다."""
     this_year = date.today().year
     last_year = this_year - 1
-    purchases = {
-        1001: (189_000, f"{this_year}-01-01"),
-        1002: (100_000, f"{last_year}-03-10"),
-        1003: (48_000, f"{last_year}-03-20"),
-        1004: (259_000, f"{last_year}-11-05"),
-        1005: (50_000, None),  # 구매일을 적지 않음
-        1006: (None, f"{last_year}-06-01"),  # 구매금액을 적지 않음
-        1007: (None, None),
+    payments = {
+        1001: [(189_000, f"{this_year}-01-01")],
+        # 예약금과 잔금을 따로 냈다.
+        1002: [(30_000, f"{last_year}-03-10"), (70_000, f"{last_year}-03-20")],
+        1003: [(48_000, f"{last_year}-03-20")],
+        1004: [(259_000, f"{last_year}-11-05")],
+        1005: [],  # 결제를 적지 않음
     }
-    for product_no, (price, bought_on) in purchases.items():
+    for product_no, paid in payments.items():
         item = register(client, product_no).json()
-        changes: dict = {"status": "owned"}
-        if price is not None:
-            changes["purchase_price"] = price
-        if bought_on is not None:
-            changes["purchase_date"] = bought_on
-        assert patch(client, item["id"], **changes).status_code == 200
-    # 살 것으로 남겨 둔 상품. 구매 기록을 적어 두어도 산 것에 들지 않는다.
+        assert patch(client, item["id"], status="owned").status_code == 200
+        for amount, paid_on in paid:
+            assert pay(client, item["id"], amount, paid_on).status_code == 201
+        if product_no == 1001:
+            patch(client, item["id"], quantity=2)
+    # 예약 상품이 낸 예약금도 산 것에 든다. 보유 수량에는 들지 않는다.
+    reserved = register(client, 1006).json()
+    patch(client, reserved["id"], status="reserved")
+    pay(client, reserved["id"], 50_000, f"{this_year}-01-01")
+    # 살 것으로 남겨 둔 상품. 결제를 적어 두어도 산 것에 들지 않는다.
     wanted = register(client, 1008).json()
-    patch(client, wanted["id"], purchase_price=999_000, purchase_date=f"{this_year}-01-01")
+    pay(client, wanted["id"], 999_000, f"{this_year}-01-01")
 
     stats = client.get("/api/stats").json()
 
     assert stats["owned"] == {
-        "count": 7,
+        "count": 6,
         "amount": 189_000 + 100_000 + 48_000 + 259_000 + 50_000,
-        "this_year_amount": 189_000,
+        "this_year_amount": 189_000 + 50_000,
     }
-    # 금액과 날짜를 모두 적은 것만 해와 달로 나눈다. 최근 해가 앞에 온다.
+    # 낸 날의 해와 달로 나눈다. 최근 해가 앞에 오고, 건수는 상품 수가 아니라 결제 건수다.
     assert stats["spending"] == [
         {
             "year": this_year,
-            "amount": 189_000,
-            "count": 1,
-            "months": [189_000] + [0] * 11,
+            "amount": 239_000,
+            "count": 2,
+            "months": [239_000] + [0] * 11,
         },
         {
             "year": last_year,
             "amount": 407_000,
-            "count": 3,
+            "count": 4,
             "months": [0, 0, 148_000, 0, 0, 0, 0, 0, 0, 0, 259_000, 0],
         },
     ]
     assert stats["wanted"]["wishlist"]["count"] == 1
+    # 예약금(50,000원)이 가격(10,060원)보다 많아 남은 금액은 0이다.
+    assert stats["wanted"]["reserved"] == {"count": 1, "amount": 0, "paid_amount": 50_000}
 
 
 # --- 가격 변동과 상세 조회 ---
@@ -720,7 +1248,8 @@ def test_detail_returns_the_item_and_its_history(
 
     assert response.status_code == 200
     detail = response.json()
-    assert set(detail) == {"item", "history"}
+    assert set(detail) == {"item", "history", "purchases"}
+    assert detail["purchases"] == []
     assert detail["item"] == client.get("/api/items").json()["items"][1]
     # 오래된 기록이 앞에 온다. 다른 상품의 기록은 섞이지 않는다.
     assert [(entry["price"], entry["sold_out"]) for entry in detail["history"]] == [
@@ -795,6 +1324,160 @@ def test_stats_list_items_whose_price_changed_or_sold_out(
     assert stats["changed_items"][1] == client.get(f"/api/items/{ids[1002]}").json()["item"]
     assert stats["collection"]["failed_count"] == 1
     assert stats["collection"]["stale_count"] == 1
+
+
+# --- 7일 전 비교 ---
+
+
+def test_item_reports_the_values_from_seven_days_ago(
+    client: TestClient, settings: Settings
+) -> None:
+    item_id = add_old_item(
+        settings,
+        5001,
+        [(10, 100_000, False), (8, 90_000, True), (6, 80_000, False), (1, 85_000, False)],
+    )
+
+    item = client.get("/api/items").json()["items"][0]
+
+    assert item["id"] == item_id
+    assert (item["first_price"], item["first_sold_out"]) == (100_000, False)
+    # 7일 전까지의 기록 가운데 마지막 것은 8일 전의 기록이다.
+    assert (item["week_ago_price"], item["week_ago_sold_out"]) == (90_000, True)
+    assert (item["price"], item["sold_out"]) == (85_000, False)
+    assert item["lowest_price"] == 80_000
+    assert detail_of(client, item_id)["item"] == item
+
+
+def test_item_younger_than_seven_days_compares_with_its_first_value(
+    client: TestClient, settings: Settings
+) -> None:
+    add_old_item(settings, 5001, [(6, 100_000, True), (3, 95_000, False), (1, 90_000, False)])
+
+    item = client.get("/api/items").json()["items"][0]
+
+    assert (item["first_price"], item["first_sold_out"]) == (100_000, True)
+    assert (item["week_ago_price"], item["week_ago_sold_out"]) == (100_000, True)
+    assert (item["price"], item["sold_out"]) == (90_000, False)
+
+
+def test_item_without_a_price_record_has_nothing_to_compare(
+    client: TestClient, settings: Settings
+) -> None:
+    add_old_item(settings, 5001, [])
+
+    item = client.get("/api/items").json()["items"][0]
+
+    for name in ("price", "sold_out", "first_price", "first_sold_out", "lowest_price"):
+        assert item[name] is None
+    assert (item["week_ago_price"], item["week_ago_sold_out"]) == (None, None)
+    assert (item["quantity"], item["paid_amount"]) == (1, 0)
+
+
+def reasons_to_list(item: dict) -> set[str]:
+    """`changed_items`에 드는 다섯 조건(docs/api.md 3.3) 가운데 이 상품에 맞는 것."""
+    conditions = {
+        "price differs from the first": item["price"] != item["first_price"],
+        "sold out now": item["sold_out"],
+        "restocked since the first": item["first_sold_out"] and not item["sold_out"],
+        "price differs from a week ago": item["price"] != item["week_ago_price"],
+        "stock differs from a week ago": item["sold_out"] != item["week_ago_sold_out"],
+    }
+    return {name for name, holds in conditions.items() if holds}
+
+
+@pytest.mark.parametrize(
+    ("history", "reasons"),
+    [
+        # 8일 전에 내린 뒤로 그대로다.
+        pytest.param(
+            [(10, 100_000, False), (8, 90_000, False), (1, 90_000, False)],
+            {"price differs from the first"},
+            id="price-differs-from-the-first",
+        ),
+        # 7일 전에도 지금도 품절이고 등록 때는 품절이 아니었다. 지금 품절이라 든다.
+        pytest.param(
+            [(10, 100_000, False), (8, 100_000, True), (1, 100_000, True)],
+            {"sold out now"},
+            id="sold-out-now-and-a-week-ago",
+        ),
+        # 등록 때 품절이었고 8일 전에 풀렸다.
+        pytest.param(
+            [(10, 100_000, True), (8, 100_000, False), (1, 100_000, False)],
+            {"restocked since the first"},
+            id="restocked-since-the-first",
+        ),
+        # 내렸다가 요 며칠 사이에 등록 때 가격으로 돌아왔다.
+        pytest.param(
+            [(10, 100_000, False), (8, 90_000, False), (1, 100_000, False)],
+            {"price differs from a week ago"},
+            id="price-differs-from-a-week-ago",
+        ),
+        # 7일 전에는 품절이었고 요 며칠 사이에 풀렸다. 등록 때는 품절이 아니었다.
+        pytest.param(
+            [(10, 100_000, False), (8, 100_000, True), (1, 100_000, False)],
+            {"stock differs from a week ago"},
+            id="stock-differs-from-a-week-ago",
+        ),
+        # 요 며칠 사이에 품절됐다.
+        pytest.param(
+            [(10, 100_000, False), (8, 100_000, False), (1, 100_000, True)],
+            {"sold out now", "stock differs from a week ago"},
+            id="sold-out-this-week",
+        ),
+        # 등록한 지 7일이 안 된 상품은 두 기준이 같은 값을 본다.
+        pytest.param(
+            [(3, 100_000, True), (1, 90_000, False)],
+            {
+                "price differs from the first",
+                "restocked since the first",
+                "price differs from a week ago",
+                "stock differs from a week ago",
+            },
+            id="young-item-dropped-and-restocked",
+        ),
+        pytest.param(
+            [(10, 100_000, False), (8, 100_000, False), (1, 100_000, False)],
+            set(),
+            id="nothing-changed",
+        ),
+        # 오르내리고 품절됐던 것이 7일 전에 이미 등록 때의 값으로 돌아와 있었다.
+        pytest.param(
+            [(20, 100_000, False), (15, 90_000, True), (8, 100_000, False), (1, 100_000, False)],
+            set(),
+            id="changed-and-came-back-over-a-week-ago",
+        ),
+        pytest.param([(3, 100_000, False)], set(), id="only-the-first-record"),
+        pytest.param([], set(), id="no-price-record"),
+    ],
+)
+@pytest.mark.parametrize("status", [ItemStatus.WISHLIST, ItemStatus.RESERVED])
+def test_changed_items_follow_the_five_conditions(
+    client: TestClient,
+    settings: Settings,
+    status: ItemStatus,
+    history: list[tuple[float, int, bool]],
+    reasons: set[str],
+) -> None:
+    item_id = add_old_item(settings, 5001, history, status=status)
+
+    item = detail_of(client, item_id)["item"]
+    changed = client.get("/api/stats").json()["changed_items"]
+
+    assert reasons_to_list(item) == reasons
+    assert changed == ([item] if reasons else [])
+
+
+def test_changed_items_leave_out_what_was_bought(client: TestClient, settings: Settings) -> None:
+    history = [(10, 100_000, True), (8, 90_000, False), (1, 80_000, True)]
+    add_old_item(settings, 5001, history, status=ItemStatus.OWNED)
+    add_old_item(settings, 5002, history, status=ItemStatus.RESERVED)
+    add_old_item(settings, 5003, history)
+
+    changed = client.get("/api/stats").json()["changed_items"]
+
+    # 최근에 등록한 상품이 앞에 온다. 등록한 때가 같으면 나중에 넣은 것이 앞이다.
+    assert [item["product_no"] for item in changed] == [5003, 5002]
 
 
 def test_collector_reports_a_halt_and_resumes_it(client: TestClient, fetcher: FakeFetcher) -> None:
