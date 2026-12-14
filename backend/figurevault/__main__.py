@@ -65,7 +65,8 @@ def show_tool_log() -> None:
     서버(uvicorn)는 자기 기록만 설정하므로 따로 연결하지 않으면 이 기록은 어디에도 나오지 않는다.
     """
     logger = logging.getLogger("figurevault")
-    if logger.handlers:
+    # 기록 파일에 쓰는 처리기는 따로 센다. 실행 창에 찍는 처리기가 이미 있을 때만 건너뛴다.
+    if any(type(existing) is logging.StreamHandler for existing in logger.handlers):
         return
     handler = logging.StreamHandler()
     handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", datefmt="%H:%M:%S"))
@@ -96,9 +97,10 @@ def main(argv: list[str] | None = None) -> int:
     url = f"{settings.base_url}/"
     open_browser = not (args.no_browser or args.background)
     windowed = not has_console()
-    if windowed:
-        # 실행 창이 없으면 기록을 볼 곳이 없으므로 파일에 남긴다. 시작하지 못한 이유도 남도록
-        # 포트를 확인하기 전에 연결한다.
+    if windowed or args.tray:
+        # 실행 파일은 실행 창이 없어 기록을 볼 곳이 없으므로 파일에 남긴다. 다른 프로그램이
+        # 출력을 받아 가며 띄운 경우에도 똑같이 남긴다. 시작하지 못한 이유도 남도록 포트를
+        # 확인하기 전에 연결한다.
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         log_to_file(settings.log_path)
 
@@ -152,6 +154,12 @@ def main(argv: list[str] | None = None) -> int:
 
     print(f"{APP_NAME} {__version__}: {url}")
     print(f"데이터 폴더: {settings.data_dir}")
+    if windowed or args.tray:
+        # 기록 파일의 첫 줄. 언제 어느 버전이 떴는지 남긴다.
+        shown = "있음" if app.state.notifier is not None else "없음"
+        logging.getLogger("figurevault").info(
+            "%s %s 시작 (알림 영역 아이콘 %s)", APP_NAME, __version__, shown
+        )
     if open_browser:
         threading.Timer(1.0, webbrowser.open, args=(url,)).start()
     try:
