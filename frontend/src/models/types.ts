@@ -41,6 +41,14 @@ export interface Item {
   created_at: string;
 }
 
+/** 지운 상품에서 다른 화면이 알아야 하는 것. 지운 뒤에는 서버에 물어볼 수 없어 화면이 넘겨준다. */
+export interface DeletedItem {
+  id: number;
+  name: string;
+  /** 샵의 상품 번호. 펼쳐 둔 검색 결과에서 그 줄의 `등록됨`을 푸는 데 쓴다. */
+  productNo: number;
+}
+
 export interface ItemList {
   items: Item[];
   tracked_count: number;

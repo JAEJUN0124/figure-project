@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  cameFrom,
+  canGoBackTo,
+  entryState,
   itemPath,
   pathOfPlace,
   placeFromPath,
@@ -83,5 +86,46 @@ describe('toggleScreen', () => {
   it('목록과 통계는 그 화면이 고른 칸이다', () => {
     expect(toggleScreen({ screen: 'list' })).toBe('list');
     expect(toggleScreen({ screen: 'stats' })).toBe('stats');
+  });
+});
+
+describe('entryState와 cameFrom', () => {
+  it('옮겨 오기 전의 주소를 적어 두었다가 다시 읽는다', () => {
+    expect(cameFrom(entryState('/'))).toBe('/');
+    expect(cameFrom(entryState('/stats'))).toBe('/stats');
+  });
+
+  it('브라우저가 기록을 옮겨 적어(복사해) 돌려준 값도 읽는다', () => {
+    expect(cameFrom(JSON.parse(JSON.stringify(entryState('/items/7'))))).toBe('/items/7');
+  });
+
+  it.each([
+    ['적힌 것이 없음', null],
+    ['값이 없음', undefined],
+    ['빈 객체', {}],
+    ['글자', '/'],
+    ['주소가 숫자', { from: 1 }],
+    ['주소가 없음', { from: null }],
+    ['다른 도구가 적은 값', { key: 'abc' }],
+  ])('도구가 적은 값이 아니면 null: %s', (_name, state) => {
+    expect(cameFrom(state)).toBeNull();
+  });
+});
+
+describe('canGoBackTo', () => {
+  it('바로 앞 항목이 가려는 화면이면 뒤로 가기로 돌아간다', () => {
+    expect(canGoBackTo(entryState('/'), { screen: 'list' })).toBe(true);
+    expect(canGoBackTo(entryState('/stats'), { screen: 'stats' })).toBe(true);
+  });
+
+  it('다른 화면에서 들어왔으면 뒤로 가기로는 가려는 화면에 닿지 않는다', () => {
+    // 통계의 가격 변동에서 상세로 들어온 경우. 삭제 뒤에는 목록으로 가야 한다.
+    expect(canGoBackTo(entryState('/stats'), { screen: 'list' })).toBe(false);
+    expect(canGoBackTo(entryState('/items/3'), { screen: 'list' })).toBe(false);
+  });
+
+  it('주소로 바로 연 화면이면 돌아갈 앞 항목을 알 수 없다', () => {
+    expect(canGoBackTo(null, { screen: 'list' })).toBe(false);
+    expect(canGoBackTo({}, { screen: 'list' })).toBe(false);
   });
 });

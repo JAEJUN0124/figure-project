@@ -3,6 +3,7 @@ import { ApiError, toErrorMessage } from '../models/apiError';
 import { registerItem } from '../models/itemsApi';
 import { classifyInput, normalizeKeyword, type InputKind } from '../models/registerInput';
 import { searchProducts } from '../models/searchApi';
+import { markRegistered } from '../models/searchResults';
 import {
   SEARCH_KEYWORD_MAX_LENGTH,
   type Item,
@@ -43,19 +44,9 @@ export interface Registration {
   submit: () => Promise<boolean>;
   /** 검색 결과의 한 줄을 등록한다. 성공하면 true. */
   addHit: (hit: SearchHit) => Promise<boolean>;
+  /** 지운 상품이 검색 결과에 있으면 `등록됨`을 풀어 다시 등록할 수 있게 한다. */
+  forgetRegistered: (productNo: number) => void;
   closeSearch: () => void;
-}
-
-function markRegistered(search: SearchResults | null, productNo: number): SearchResults | null {
-  if (search === null || !search.results.some((hit) => hit.product_no === productNo)) {
-    return search;
-  }
-  return {
-    ...search,
-    results: search.results.map((hit) =>
-      hit.product_no === productNo ? { ...hit, registered: true } : hit,
-    ),
-  };
 }
 
 /** 등록 영역의 상태와 동작: 주소로 등록, 이름으로 검색, 검색 결과에서 등록. */
@@ -79,6 +70,10 @@ export function useRegistration({ onRegistered, onSettled, announce }: Options):
   const closeSearch = useCallback(() => {
     setSearch(null);
     setError(null);
+  }, []);
+
+  const forgetRegistered = useCallback((productNo: number) => {
+    setSearch((current) => markRegistered(current, productNo, false));
   }, []);
 
   const begin = useCallback((next: RegistrationBusy): boolean => {
@@ -115,7 +110,7 @@ export function useRegistration({ onRegistered, onSettled, announce }: Options):
       try {
         const item = await registerItem(value.trim());
         setValue('');
-        setSearch((current) => markRegistered(current, item.product_no));
+        setSearch((current) => markRegistered(current, item.product_no, true));
         onRegistered(item);
         return true;
       } catch (caught) {
@@ -162,13 +157,13 @@ export function useRegistration({ onRegistered, onSettled, announce }: Options):
       setAddingNo(hit.product_no);
       try {
         const item = await registerItem(hit.shop_url);
-        setSearch((current) => markRegistered(current, item.product_no));
+        setSearch((current) => markRegistered(current, item.product_no, true));
         onRegistered(item);
         return true;
       } catch (caught) {
         // 다른 창에서 먼저 등록한 상품이면 이 줄도 등록된 것으로 보여 준다.
         if (caught instanceof ApiError && caught.code === 'duplicate_item') {
-          setSearch((current) => markRegistered(current, hit.product_no));
+          setSearch((current) => markRegistered(current, hit.product_no, true));
         }
         setError(toErrorMessage(caught));
         return false;
@@ -179,5 +174,17 @@ export function useRegistration({ onRegistered, onSettled, announce }: Options):
     [begin, finish, onRegistered],
   );
 
-  return { value, kind, busy, addingNo, error, search, changeValue, submit, addHit, closeSearch };
+  return {
+    value,
+    kind,
+    busy,
+    addingNo,
+    error,
+    search,
+    changeValue,
+    submit,
+    addHit,
+    forgetRegistered,
+    closeSearch,
+  };
 }

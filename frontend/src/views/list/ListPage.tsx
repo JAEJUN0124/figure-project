@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useListScreen, type RemovedItem } from '../../controllers/useListScreen';
 import { STATUS_FILTERS, type StatusFilter } from '../../models/itemList';
 import { STATUS_LABELS } from '../../models/labels';
@@ -42,12 +42,25 @@ export function ListPage({ shown, removed, reloadKey, onOpenItem }: Props) {
   const { load, filter } = list;
 
   // 상품을 지우고 돌아오면 눌렀던 상품명 링크가 줄과 함께 사라진다. 초점을 상태 버튼으로 옮긴다.
+  // 뒤로 가기로 돌아올 때는 목록이 조금 늦게 보이므로, 보이게 된 때에 지운 상품마다 한 번만 옮긴다.
+  const focusedAfter = useRef<RemovedItem | null>(null);
   useEffect(() => {
-    if (removed !== null) {
+    if (shown && removed !== null && focusedAfter.current !== removed) {
+      focusedAfter.current = removed;
       focusFilterIfFocusLost(filter);
     }
-    // 지운 직후에 한 번만 옮긴다. 그 뒤에 고른 상태를 바꿀 때는 옮기지 않으므로 `filter`는 넣지 않는다.
-  }, [removed]);
+    // 고른 상태를 바꿀 때는 옮기지 않으므로 `filter`는 넣지 않는다.
+  }, [shown, removed]);
+
+  // 찾는 중에 이름을 고치면 그 줄이 찾는 말에 맞지 않게 되어 사라질 수 있다.
+  // 그 줄에 있던 초점을 잃었으면 상태 버튼으로 옮긴다.
+  const handleRename = async (id: number, name: string) => {
+    const renamed = await list.rename(id, name);
+    if (renamed) {
+      focusFilterIfFocusLost(filter);
+    }
+    return renamed;
+  };
 
   const handleChangeStatus = async (id: number, status: ItemStatus) => {
     const changed = await list.changeStatus(id, status);
@@ -90,7 +103,7 @@ export function ListPage({ shown, removed, reloadKey, onOpenItem }: Props) {
             saving={list.savingIds.has(item.id)}
             error={list.rowErrors[item.id]}
             onOpen={onOpenItem}
-            onRename={list.rename}
+            onRename={handleRename}
             onChangeStatus={handleChangeStatus}
             onSetTracking={list.setTracking}
             onDismissError={list.clearRowError}

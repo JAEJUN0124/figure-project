@@ -3,15 +3,17 @@
 
 import type { Item } from './types';
 
+/** 앞선 가격에서 지금 가격까지의 변동. 올랐으면 양수, 내렸으면 음수다. 어느 한쪽을 모르면 null. */
+function changeBetween(before: number | null, now: number | null): number | null {
+  return before === null || now === null ? null : now - before;
+}
+
 /**
  * 등록 때 대비 변동(`price - first_price`). 올랐으면 양수, 내렸으면 음수다.
- * 지금 가격이나 등록 때의 가격을 모르면 null.
+ * 지금 가격이나 등록 때의 가격을 모르면 null. 목록과 상세 화면은 늘 이 기준으로 적는다.
  */
 export function priceChange(item: Pick<Item, 'price' | 'first_price'>): number | null {
-  if (item.price === null || item.first_price === null) {
-    return null;
-  }
-  return item.price - item.first_price;
+  return changeBetween(item.first_price, item.price);
 }
 
 /** 통계 화면의 가격 변동 구역에서 고르는 비교 기준: 등록 때, 7일 전. */
@@ -40,11 +42,7 @@ function basisValues(
  * 올랐으면 양수, 내렸으면 음수다. 어느 한쪽 가격을 모르면 null.
  */
 export function priceChangeSince(item: ChangeSource, basis: ChangeBasis): number | null {
-  const before = basisValues(item, basis).price;
-  if (item.price === null || before === null) {
-    return null;
-  }
-  return item.price - before;
+  return changeBetween(basisValues(item, basis).price, item.price);
 }
 
 /** 통계 화면의 가격 변동 구역에서 고르는 것. */

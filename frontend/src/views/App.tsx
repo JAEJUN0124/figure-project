@@ -3,6 +3,7 @@ import type { RemovedItem } from '../controllers/useListScreen';
 import { useRoute } from '../controllers/useRoute';
 import { documentTitle, SCREEN_LABELS } from '../models/labels';
 import { toggleScreen, type Screen } from '../models/route';
+import type { DeletedItem } from '../models/types';
 import { ScreenToggle } from './common/ScreenToggle';
 import { DetailPage } from './detail/DetailPage';
 import { ListPage } from './list/ListPage';
@@ -16,7 +17,7 @@ interface Origin {
 
 /** 화면 셋(목록, 통계, 상세)과 그 사이를 오가는 토글. */
 export function App() {
-  const { place, moved, go } = useRoute();
+  const { place, moved, go, leave } = useRoute();
   const { screen } = place;
 
   // 통계는 처음 열 때 만들고, 그 뒤로는 목록처럼 다른 화면을 보는 동안에도 남겨 둔다.
@@ -43,22 +44,26 @@ export function App() {
   );
   const goScreen = useCallback((target: Screen) => go({ screen: target }), [go]);
 
-  // 상세 화면에서 상품을 지우면 목록으로 가고, 목록에서 그 줄을 뺀다.
+  // 상세 화면에서 상품을 지우면 목록에서 그 줄을 빼고 목록으로 간다.
   // 지운 상품의 주소는 뒤로 가기에 남기지 않는다. 돌아가도 없는 상품이다.
   const [removed, setRemoved] = useState<RemovedItem | null>(null);
   const handleDeleted = useCallback(
-    (item: { id: number; name: string }) => {
-      // 눌렀던 상품명 링크는 줄과 함께 사라진다. 초점을 그리로 돌려놓지 않는다.
-      origin.current = null;
+    (item: DeletedItem) => {
       setRemoved((previous) => ({ ...item, seq: (previous?.seq ?? 0) + 1 }));
-      go({ screen: 'list' }, { replace: true });
+      // 응답을 기다리는 사이에 사용자가 다른 화면으로 갔으면 끌고 오지 않는다. 줄만 뺀다.
+      const left = leave({ screen: 'detail', itemId: item.id }, { screen: 'list' });
+      if (left) {
+        // 눌렀던 상품명 링크는 줄과 함께 사라진다. 초점을 그리로 돌려놓지 않는다.
+        origin.current = null;
+      }
     },
-    [go],
+    [leave],
   );
 
-  // 백업에서 되돌리면 상품이 통째로 바뀐다. 목록이 처음부터 다시 읽게 한다.
-  const [listReloadKey, setListReloadKey] = useState(0);
-  const handleRestored = useCallback(() => setListReloadKey((key) => key + 1), []);
+  // 백업에서 되돌리면 상품이 통째로 바뀌고 상품 번호(id)도 새로 붙는다. 목록은 처음부터 다시 읽고,
+  // 열려 있던 상세 화면도 새로 읽는다. 옛 번호로 남은 화면의 버튼이 다른 상품을 고치지 않게 한다.
+  const [restoreCount, setRestoreCount] = useState(0);
+  const handleRestored = useCallback(() => setRestoreCount((count) => count + 1), []);
 
   useEffect(() => {
     // 상세 화면의 제목은 상품명을 아는 상세 화면이 정한다.
@@ -91,7 +96,7 @@ export function App() {
         <ListPage
           shown={screen === 'list'}
           removed={removed}
-          reloadKey={listReloadKey}
+          reloadKey={restoreCount}
           onOpenItem={openFromList}
         />
       </div>
@@ -104,10 +109,10 @@ export function App() {
           />
         </div>
       )}
-      {/* 상세는 열 때마다 새로 읽는다. */}
+      {/* 상세는 열 때마다 새로 읽는다. 백업에서 되돌렸을 때도 새로 읽는다(되돌리는 사이에 연 화면 포함). */}
       {place.screen === 'detail' && (
         <DetailPage
-          key={place.itemId}
+          key={`${place.itemId}:${restoreCount}`}
           itemId={place.itemId}
           moved={moved}
           onDeleted={handleDeleted}

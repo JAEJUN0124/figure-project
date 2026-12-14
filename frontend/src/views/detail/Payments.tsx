@@ -4,6 +4,7 @@ import {
   editAmountInput,
   prefilledAmount,
   PURCHASE_DATE_MIN,
+  type AmountEdit,
   type PurchaseField,
   type PurchaseInput,
 } from '../../models/purchase';
@@ -56,28 +57,33 @@ export function Payments({
 }: Props) {
   // 고쳐 적기 전에는 null이다. 그동안은 미리 넣어 두는 값(남은 금액, 오늘)을 보여 주고,
   // 그 값은 수량이나 결제 기록이 바뀌면 따라 바뀐다.
-  const [typedAmount, setTypedAmount] = useState<string | null>(null);
+  // 금액은 고칠 때마다 새 객체로 둔다. 값이 그대로인 고침(쉼표나 글자를 친 것)에도 다시 그려져,
+  // 입력칸에 들어간 글자가 치워지고 커서가 제자리에 놓인다.
+  const [amountEdit, setAmountEdit] = useState<AmountEdit | null>(null);
   const [typedDate, setTypedDate] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const amountRef = useRef<HTMLInputElement>(null);
   const dateRef = useRef<HTMLInputElement>(null);
   const submitRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
-  /** 금액을 고쳐 적은 뒤 커서를 둘 자리. 고친 직후에만 값이 있다. */
-  const pendingCaret = useRef<number | null>(null);
 
-  const amount = typedAmount ?? prefilledAmount(item);
+  const amount = amountEdit?.value ?? prefilledAmount(item);
   const date = typedDate ?? today;
 
-  // 천 단위로 끊어 다시 적으면 커서가 끝으로 튄다. 치던 자리로 돌려놓는다.
+  // 입력칸의 글자를 다시 적으면 커서가 끝으로 튄다. 치던 자리로 돌려놓는다.
+  // 금액을 고친 바로 그 그리기에서만 한다. 다른 까닭으로 다시 그릴 때는 커서를 건드리지 않는다.
   useLayoutEffect(() => {
-    const position = pendingCaret.current;
-    if (position === null) {
+    const input = amountRef.current;
+    if (amountEdit === null || input === null) {
       return;
     }
-    pendingCaret.current = null;
-    amountRef.current?.setSelectionRange(position, position);
-  });
+    // 값이 그대로인 고침이면 입력칸에는 방금 친 글자가 아직 남아 있을 수 있다. 먼저 치우고 커서를 둔다.
+    // 나중에 치워지면 그때 커서가 다시 끝으로 간다.
+    if (input.value !== amountEdit.value) {
+      input.value = amountEdit.value;
+    }
+    input.setSelectionRange(amountEdit.caret, amountEdit.caret);
+  }, [amountEdit]);
 
   const dismissError = () => {
     if (error !== null) {
@@ -90,9 +96,7 @@ export function Payments({
     const { value, selectionStart } = event.target;
     // 쉼표만 지웠는지, 점을 직접 쳤는지는 브라우저가 알려 주는 입력 종류로 가린다.
     const kind = amountEditKind((event.nativeEvent as Partial<InputEvent>).inputType);
-    const edit = editAmountInput(amount, value, selectionStart ?? value.length, kind);
-    pendingCaret.current = edit.caret;
-    setTypedAmount(edit.value);
+    setAmountEdit(editAmountInput(amount, value, selectionStart ?? value.length, kind));
     dismissError();
   };
 
@@ -113,7 +117,7 @@ export function Payments({
     setAdding(false);
     if (added) {
       // 결제금액은 새로 셈한 남은 금액으로(없으면 빈칸으로) 돌아간다. 결제일은 적은 대로 둔다.
-      setTypedAmount(null);
+      setAmountEdit(null);
     }
     // 기다리는 동안 버튼이 비활성이라 버튼에 있던 초점이 사라진다. 잃었으면 버튼으로 돌려놓는다.
     focusIfLostSoon(() => submitRef.current);

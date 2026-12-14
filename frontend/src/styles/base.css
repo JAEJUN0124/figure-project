@@ -639,6 +639,17 @@ a.button-dark {
   color: var(--muted);
 }
 
+/* 버튼 자리에 놓이는 진행 중 표시(되돌리는 중). 치수와 글자는 누를 수 없는 .text-button과 같다. */
+.text-buttons__note {
+  display: flex;
+  align-items: center;
+  height: var(--hit);
+  padding: 0 2px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
 /* 버튼의 안쪽 여백(2px)만큼 당겨 글자가 본문의 왼쪽 끝에 선다. */
 .text-buttons {
   display: flex;

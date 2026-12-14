@@ -3,6 +3,7 @@ import {
   buildListView,
   countByStatus,
   findItems,
+  findMatcher,
   LIST_SORTS,
   matchesFind,
   sortItems,
@@ -65,6 +66,28 @@ describe('matchesFind', () => {
   it('찾는 말이 비어 있거나 빈칸뿐이면 모든 이름이 맞는다', () => {
     expect(matchesFind('루미', '')).toBe(true);
     expect(matchesFind('루미', '   ')).toBe(true);
+  });
+});
+
+describe('findMatcher', () => {
+  it('찾는 말을 한 번 받아 이름마다 가린다', () => {
+    const matches = findMatcher('은하 소녀');
+    expect(matches('1/7 스케일 은하 소녀 루미')).toBe(true);
+    expect(matches('은하소녀 루미')).toBe(true);
+    expect(matches('1/6 스케일 새벽의 마법사 노아')).toBe(false);
+  });
+
+  it('찾는 말이 비어 있으면 빈 이름까지 모두 맞는다', () => {
+    expect(findMatcher('')('')).toBe(true);
+    expect(findMatcher(' \t ')('루미')).toBe(true);
+  });
+
+  it('matchesFind와 같은 답을 낸다', () => {
+    for (const find of ['루미', 'NENDO', '１／７', '없는이름', '']) {
+      for (const name of ['1/7 스케일 은하 소녀 루미', 'Nendoroid Miku', '']) {
+        expect(findMatcher(find)(name)).toBe(matchesFind(name, find));
+      }
+    }
   });
 });
 

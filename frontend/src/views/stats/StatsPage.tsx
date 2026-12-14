@@ -26,6 +26,7 @@ export function StatsPage({ shown, onOpenItem, onRestored }: Props) {
     useStatsScreen({ shown, onRestored });
   const stats = load.phase === 'ready' ? load.stats : null;
   const loading = load.phase === 'loading';
+  const failed = load.phase === 'failed';
 
   return (
     <PageShell
@@ -36,7 +37,7 @@ export function StatsPage({ shown, onOpenItem, onRestored }: Props) {
         </div>
       }
     >
-      {load.phase === 'failed' ? (
+      {failed && (
         <div className="load-failed">
           <p className="load-failed__text" role="alert">
             통계를 불러오지 못했습니다
@@ -45,19 +46,23 @@ export function StatsPage({ shown, onOpenItem, onRestored }: Props) {
             다시 불러오기
           </button>
         </div>
-      ) : (
-        <div className="stats-sections">
-          <PriceChanges changes={changes} loading={loading} now={now} onOpenItem={onOpenItem} />
-          <MonthlySpending spending={spending} loading={loading} />
-          <CollectionFacts
-            collection={stats?.collection ?? null}
-            now={now}
-            resume={resume}
-            settings={settings}
-          />
-          <BackupSection backup={backup} />
-        </div>
       )}
+      <div className="stats-sections">
+        {!failed && (
+          <>
+            <PriceChanges changes={changes} loading={loading} now={now} onOpenItem={onOpenItem} />
+            <MonthlySpending spending={spending} loading={loading} />
+            <CollectionFacts
+              collection={stats?.collection ?? null}
+              now={now}
+              resume={resume}
+              settings={settings}
+            />
+          </>
+        )}
+        {/* 통계를 불러오지 못해도 백업은 받고 되돌릴 수 있다. 늘 같은 자리에 두어 진행 중인 되돌리기가 끊기지 않는다. */}
+        <BackupSection backup={backup} />
+      </div>
       {loading && (
         <p className="visually-hidden" role="status">
           통계를 불러오는 중입니다.

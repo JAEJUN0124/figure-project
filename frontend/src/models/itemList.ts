@@ -25,15 +25,24 @@ function findKey(text: string): string {
   return text.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
 }
 
-/** 상품명에 찾는 말이 들어 있는지. 찾는 말이 비어 있으면(빈칸뿐이어도) 모든 상품이 맞는다. */
-export function matchesFind(name: string, find: string): boolean {
-  return findKey(name).includes(findKey(find));
+/**
+ * 찾는 말로 상품명을 가리는 함수를 만든다. 찾는 말이 비어 있으면(빈칸뿐이어도) 모든 이름이 맞는다.
+ * 찾는 말은 한 번만 다듬어 두고 이름마다 다시 쓴다.
+ */
+export function findMatcher(find: string): (name: string) => boolean {
+  const key = findKey(find);
+  return key === '' ? () => true : (name) => findKey(name).includes(key);
 }
 
-/** 찾는 말이 이름에 든 상품만 남긴다. 순서는 그대로다. */
+/** 상품명에 찾는 말이 들어 있는지. */
+export function matchesFind(name: string, find: string): boolean {
+  return findMatcher(find)(name);
+}
+
+/** 찾는 말이 이름에 든 상품만 남긴 새 배열. 순서는 그대로다. */
 export function findItems<T extends Pick<Item, 'name'>>(items: readonly T[], find: string): T[] {
-  const key = findKey(find);
-  return key === '' ? [...items] : items.filter((item) => findKey(item.name).includes(key));
+  const matches = findMatcher(find);
+  return items.filter((item) => matches(item.name));
 }
 
 /** 상태별 상품 수. `all`은 전체다. */

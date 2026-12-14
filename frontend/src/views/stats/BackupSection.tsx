@@ -10,11 +10,13 @@ interface Props {
 }
 
 const TITLE_ID = 'backup-title';
+const FILE_ID = 'backup-file';
 
 /**
  * 백업 구역 (docs/screens.md 4.2): 검은 주 버튼 `백업 받기`와 글자만 있는 `되돌리기`.
  * `되돌리기`는 파일을 고르는 창을 열고, 서버가 파일을 확인하면 두 버튼 자리가 파일의 내용 한 줄과
  * `되돌리기 확인`·`취소`로 바뀐다. 되돌리는 동안에는 그 자리에 `되돌리는 중`만 보인다.
+ * 고른 파일을 서버가 확인하는 동안에는 `되돌리기`를 누를 수 없다.
  */
 export function BackupSection({ backup }: Props) {
   const { stage } = backup;
@@ -36,6 +38,17 @@ export function BackupSection({ backup }: Props) {
       focusIfLost(restoreRef.current);
     }
   }, [idle]);
+
+  // 파일을 확인하는 동안에는 `되돌리기`가 비활성이라 거기 있던 초점이 사라진다.
+  // 확인하지 못해 두 버튼이 그대로 남았으면 초점을 돌려놓는다.
+  const { checking } = backup;
+  const wasChecking = useRef(false);
+  useEffect(() => {
+    if (wasChecking.current && !checking) {
+      focusIfLost(restoreRef.current);
+    }
+    wasChecking.current = checking;
+  }, [checking]);
 
   const handleFile = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -71,7 +84,8 @@ export function BackupSection({ backup }: Props) {
           ref={restoreRef}
           className="text-button text-button--strong"
           type="button"
-          aria-busy={backup.checking}
+          // 확인하는 사이에 다시 고른 파일이 말없이 버려지지 않게 막아 둔다.
+          disabled={checking}
           onClick={() => fileRef.current?.click()}
         >
           되돌리기
@@ -88,19 +102,24 @@ export function BackupSection({ backup }: Props) {
   } else {
     content = (
       <>
-        <p className="backup__file">{formatBackupSummary(stage.summary)}</p>
+        <p id={FILE_ID} className="backup__file">
+          {formatBackupSummary(stage.summary)}
+        </p>
         {stage.phase === 'confirm' ? (
           <ConfirmButtons
+            label="백업에서 되돌리기"
+            describedBy={FILE_ID}
             confirmLabel="되돌리기 확인"
             busy={false}
             onConfirm={handleConfirm}
             onCancel={handleCancel}
           />
         ) : (
+          // 누를 수 있는 것이 아니라 진행 중임을 알리는 글자다. 화면 읽기 프로그램에도 알린다.
           <div className="text-buttons">
-            <button className="text-button" type="button" disabled>
+            <p className="text-buttons__note" role="status">
               되돌리는 중
-            </button>
+            </p>
           </div>
         )}
       </>

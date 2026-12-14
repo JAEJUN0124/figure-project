@@ -138,10 +138,11 @@ export function useStatsScreen({ shown, onRestored }: Options): StatsScreen {
   const settings = useSettings({ announce });
   const { refresh: refreshSettings } = settings;
 
-  // 되돌린 뒤에는 통계의 값을 다시 읽는다. 읽지 못한 채였으면 처음부터 읽는다.
+  // 되돌린 뒤에는 통계의 값을 처음부터 다시 읽는다. 보이던 값은 되돌리기 전의 것이고 가격 변동의
+  // 링크도 옛 상품 번호를 가리키므로 두지 않는다. 읽지 못하면 불러오지 못함 상태가 된다.
   const handleRestored = useCallback(() => {
     // 새로 읽으면 순번이 올라, 먼저 보낸 읽기의 응답(되돌리기 전의 값)은 버려진다.
-    read(phaseRef.current === 'ready');
+    read(false);
     onRestored();
   }, [read, onRestored]);
 

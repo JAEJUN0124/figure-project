@@ -3,6 +3,7 @@ import { useItemDetail } from '../../controllers/useItemDetail';
 import { documentTitle, STATUS_OPTIONS } from '../../models/labels';
 import type { ChartPeriod } from '../../models/priceChart';
 import { localDateString } from '../../models/purchase';
+import type { DeletedItem } from '../../models/types';
 import { focusIfLost } from '../common/focus';
 import { LiveNotice } from '../common/LiveNotice';
 import { PageShell } from '../common/PageShell';
@@ -23,8 +24,8 @@ interface Props {
    * 주소로 바로 열었거나 새로 고친 첫 화면에서는 초점을 건드리지 않는다.
    */
   moved: boolean;
-  /** 상품을 지운 뒤에 부른다. 화면을 목록으로 옮기고 목록에서 그 줄을 빼는 데 쓴다. */
-  onDeleted: (item: { id: number; name: string }) => void;
+  /** 상품을 지운 뒤에 부른다. 목록에서 그 줄을 빼고 화면을 목록으로 옮기는 데 쓴다. */
+  onDeleted: (item: DeletedItem) => void;
 }
 
 const NAME_ID = 'detail-name';
@@ -66,7 +67,7 @@ export function DetailPage({ itemId, moved, onDeleted }: Props) {
     const { item, history, purchases } = detail;
     const handleDelete = async () => {
       if (await screen.remove()) {
-        onDeleted({ id: item.id, name: item.name });
+        onDeleted({ id: item.id, name: item.name, productNo: item.product_no });
       }
     };
     band = (

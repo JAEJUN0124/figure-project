@@ -31,9 +31,13 @@ export function EmptyFilter() {
   return <p className="quiet">이 상태의 상품이 없습니다</p>;
 }
 
-/** 찾는 말에 맞는 상품이 없음. */
+/** 찾는 말에 맞는 상품이 없음. 글자를 치는 동안 바뀌는 것이라 화면 읽기 프로그램에도 알린다. */
 export function NothingFound() {
-  return <p className="quiet">찾는 상품이 없습니다</p>;
+  return (
+    <p className="quiet" role="status">
+      찾는 상품이 없습니다
+    </p>
+  );
 }
 
 /** 목록을 불러오지 못함. */

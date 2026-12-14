@@ -8,7 +8,7 @@ interface Props {
   error: string | null;
   /** 상품을 지운다. 지워지면 화면이 목록으로 옮겨 간다. */
   onDelete: () => void;
-  /** 그만둘 때 실패 이유를 지운다. */
+  /** 그만둘 때 지우지 못한 이유를 지운다. */
   onDismissError: () => void;
 }
 
@@ -29,7 +29,10 @@ export function DeleteItem({ saving, error, onDelete, onDismissError }: Props) {
   }, [confirming]);
 
   const cancel = () => {
-    onDismissError();
+    // 다른 자리(결제 기록 등)의 실패 이유는 건드리지 않는다.
+    if (error !== null) {
+      onDismissError();
+    }
     returnFocus.current = true;
     setConfirming(false);
   };
@@ -38,6 +41,7 @@ export function DeleteItem({ saving, error, onDelete, onDismissError }: Props) {
     <div className="remove">
       {confirming ? (
         <ConfirmButtons
+          label="상품 삭제"
           confirmLabel="삭제 확인"
           busy={saving}
           onConfirm={onDelete}

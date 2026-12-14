@@ -40,6 +40,38 @@ export function placeFromPath(pathname: string): Place {
   return { screen: 'list' };
 }
 
+/**
+ * 화면을 옮길 때 브라우저의 방문 기록 항목에 적어 두는 것: 어느 주소에서 옮겨 왔는지.
+ * 기록은 한 줄로 이어지므로, 이 값이 있으면 바로 앞 항목의 주소가 이것이다.
+ */
+export interface EntryState {
+  from: string;
+}
+
+export function entryState(from: string): EntryState {
+  return { from };
+}
+
+/**
+ * 방문 기록 항목에 적힌, 옮겨 오기 전의 주소. 도구 안에서 옮겨 온 항목이 아니면 null.
+ * 주소로 바로 열었거나 다른 곳의 링크로 들어온 항목에는 적힌 것이 없다.
+ */
+export function cameFrom(state: unknown): string | null {
+  if (typeof state === 'object' && state !== null && 'from' in state) {
+    const { from } = state;
+    return typeof from === 'string' ? from : null;
+  }
+  return null;
+}
+
+/**
+ * 지금 화면을 닫고 `to`로 갈 때, 뒤로 가기로 돌아가면 되는지. 바로 앞 항목이 `to`의 주소일 때다.
+ * 그때는 새 항목을 만들지 않아 같은 주소가 기록에 거듭 남지 않는다.
+ */
+export function canGoBackTo(state: unknown, to: Place): boolean {
+  return cameFrom(state) === pathOfPlace(to);
+}
+
 /** 토글에서 고른 칸으로 표시할 화면. 상세는 목록에서 들어간 화면이라 `목록`이다. */
 export function toggleScreen(place: Place): Screen {
   return place.screen === 'detail' ? 'list' : place.screen;
