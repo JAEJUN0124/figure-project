@@ -27,7 +27,7 @@ interface Props {
   onDismissError: (id: number) => void;
 }
 
-/** 상품 한 줄: 이미지, 이름, 수집 시각과 데이터 상태·최저가, 상태, 추적, 현재가와 변동. */
+/** 상품 한 줄: 이미지, 이름, 수집 시각과 데이터 상태·최저가·수량, 상태, 추적, 현재가와 변동. */
 export function ItemRow({
   item,
   now,
@@ -73,6 +73,8 @@ export function ItemRow({
           {item.lowest_price !== null && (
             <span className="row__lowest">최저 {formatAmount(item.lowest_price)}</span>
           )}
+          {/* 1개일 때는 적지 않는다. 현재가는 한 개의 값 그대로다. */}
+          {item.quantity >= 2 && <span className="row__quantity">{item.quantity}개</span>}
         </p>
       </div>
       <SelectMenu

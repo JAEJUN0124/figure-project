@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, toErrorMessage } from '../models/apiError';
 import { isLatestResponse, revisitAction } from '../models/freshness';
-import { fetchItemDetail, updateItem } from '../models/itemsApi';
+import {
+  addPurchase as requestAddPurchase,
+  deleteItem,
+  fetchItemDetail,
+  removePurchase as requestRemovePurchase,
+  updateItem,
+} from '../models/itemsApi';
 import { STATUS_LABELS } from '../models/labels';
 import type { ChartPeriod } from '../models/priceChart';
 import {
@@ -12,9 +18,12 @@ import {
 } from '../models/purchase';
 import {
   NAME_MAX_LENGTH,
+  QUANTITY_MAX,
+  QUANTITY_MIN,
   type Item,
   type ItemDetail,
   type ItemPatch,
+  type ItemPurchases,
   type ItemStatus,
 } from '../models/types';
 import { useNotice, type Notice } from './useNotice';
@@ -28,15 +37,15 @@ export type DetailLoad =
   | { phase: 'ready'; detail: ItemDetail };
 
 /**
- * 실패 이유를 보여 줄 자리. 이름은 상단 띠의 상품명 아래, 상태와 추적은 본문 첫 줄 아래,
- * 구매 기록은 그 입력칸 아래다.
+ * 실패 이유를 보여 줄 자리. 이름은 상단 띠의 상품명 아래, 수량·상태·추적은 본문 첫 줄 아래,
+ * 결제 기록은 그 입력칸 아래, 삭제는 삭제 버튼 아래다.
  */
-export type DetailErrorPlace = 'name' | 'controls' | 'purchase';
+export type DetailErrorPlace = 'name' | 'controls' | 'purchase' | 'delete';
 
 export interface DetailError {
   place: DetailErrorPlace;
   message: string;
-  /** 구매 기록에서 규칙에 맞지 않는 입력칸. 서버나 연결의 문제면 없다. */
+  /** 결제 기록에서 규칙에 맞지 않는 입력칸. 서버나 연결의 문제면 없다. */
   field?: PurchaseField;
 }
 
@@ -57,14 +66,20 @@ export interface DetailScreen {
   rename: (name: string) => Promise<boolean>;
   changeStatus: (status: ItemStatus) => Promise<boolean>;
   setTracking: (tracking: boolean) => Promise<boolean>;
-  /** 구매금액과 구매일을 저장한다. 구매금액을 비웠으면 기록을 지운다. 성공하면 true. */
-  savePurchase: (input: PurchaseInput) => Promise<boolean>;
+  /** 수량을 바꾼다. 1~99를 벗어나는 값은 보내지 않는다. */
+  setQuantity: (quantity: number) => Promise<boolean>;
+  /** 결제 기록을 하나 더한다. 성공하면 true. */
+  addPurchase: (input: PurchaseInput) => Promise<boolean>;
+  /** 결제 기록을 하나 지운다. 성공하면 true. */
+  removePurchase: (purchaseId: number) => Promise<boolean>;
+  /** 상품과 그 가격 기록, 결제 기록을 지운다. 되돌릴 수 없다. 성공하면 true. */
+  remove: () => Promise<boolean>;
   clearError: () => void;
 }
 
 /**
- * 상세 화면의 컨트롤러: 상품 하나와 가격 기록을 읽고, 이름·상태·추적·구매 기록을 고친다.
- * 값은 화면을 열 때와 창으로 돌아올 때 읽는다.
+ * 상세 화면의 컨트롤러: 상품 하나와 가격 기록·결제 기록을 읽고, 이름·상태·추적·수량·결제 기록을
+ * 고치고, 상품을 지운다. 값은 화면을 열 때와 창으로 돌아올 때 읽는다.
  */
 export function useItemDetail(itemId: number): DetailScreen {
   const [load, setLoad] = useState<DetailLoad>({ phase: 'loading' });
@@ -128,14 +143,15 @@ export function useItemDetail(itemId: number): DetailScreen {
   const clearError = useCallback(() => setError(null), []);
 
   /**
-   * 서버에 수정을 요청하고, 응답으로 받은 상품 객체를 화면에 반영한다.
+   * 서버에 바꾸는 요청을 하나 보낸다. 응답을 기다리는 동안에는 다른 요청을 받지 않는다.
+   * 성공하면 `apply`가 응답을 화면에 반영하고 알릴 문장을 돌려준다(알릴 것이 없으면 null).
    * 실패하면 화면의 값은 그대로 두고 실패 이유만 남긴다.
    */
-  const patch = useCallback(
-    async (
+  const change = useCallback(
+    async <T>(
       place: DetailErrorPlace,
-      changes: ItemPatch,
-      describe: (updated: Item) => string,
+      request: () => Promise<T>,
+      apply: (result: T) => string | null,
     ): Promise<boolean> => {
       if (savingRef.current) {
         return false;
@@ -143,16 +159,13 @@ export function useItemDetail(itemId: number): DetailScreen {
       savingRef.current = true;
       setSaving(true);
       setError(null);
-      // 먼저 보낸 조용한 읽기의 응답은 수정 전의 값이다. 버리게 한다.
+      // 먼저 보낸 조용한 읽기의 응답은 바꾸기 전의 값이다. 버리게 한다.
       seq.current += 1;
       try {
-        const updated = await updateItem(itemId, changes);
-        setLoad((current) =>
-          current.phase === 'ready'
-            ? { phase: 'ready', detail: { ...current.detail, item: updated } }
-            : current,
-        );
-        announce(describe(updated));
+        const text = apply(await request());
+        if (text !== null) {
+          announce(text);
+        }
         return true;
       } catch (caught) {
         setError({ place, message: toErrorMessage(caught) });
@@ -162,7 +175,43 @@ export function useItemDetail(itemId: number): DetailScreen {
         setSaving(false);
       }
     },
-    [itemId, announce],
+    [announce],
+  );
+
+  /** 상품의 속성을 고치고, 응답으로 받은 상품 객체를 화면에 반영한다. */
+  const patch = useCallback(
+    (
+      place: DetailErrorPlace,
+      changes: ItemPatch,
+      describe: (updated: Item) => string,
+    ): Promise<boolean> =>
+      change(
+        place,
+        () => updateItem(itemId, changes),
+        (updated) => {
+          setLoad((current) =>
+            current.phase === 'ready'
+              ? { phase: 'ready', detail: { ...current.detail, item: updated } }
+              : current,
+          );
+          return describe(updated);
+        },
+      ),
+    [itemId, change],
+  );
+
+  /** 결제 기록을 바꾸고, 응답으로 받은 상품과 결제 기록 전체를 화면에 반영한다. */
+  const changePurchases = useCallback(
+    (request: () => Promise<ItemPurchases>, done: string): Promise<boolean> =>
+      change('purchase', request, ({ item: updated, purchases }) => {
+        setLoad((current) =>
+          current.phase === 'ready'
+            ? { phase: 'ready', detail: { ...current.detail, item: updated, purchases } }
+            : current,
+        );
+        return done;
+      }),
+    [change],
   );
 
   const item = load.phase === 'ready' ? load.detail.item : null;
@@ -204,21 +253,45 @@ export function useItemDetail(itemId: number): DetailScreen {
     [patch],
   );
 
-  const savePurchase = useCallback(
+  const setQuantity = useCallback(
+    async (quantity: number): Promise<boolean> => {
+      if (!Number.isInteger(quantity) || quantity < QUANTITY_MIN || quantity > QUANTITY_MAX) {
+        return false;
+      }
+      return patch('controls', { quantity }, (updated) => `수량: ${updated.quantity}개.`);
+    },
+    [patch],
+  );
+
+  const addPurchase = useCallback(
     async (input: PurchaseInput): Promise<boolean> => {
-      // 서버와 같은 규칙으로 먼저 본다. 저장할 수 있는지는 서버가 정한다.
+      // 서버와 같은 규칙으로 먼저 본다. 적을 수 있는지는 서버가 정한다.
       const parsed = parsePurchaseInput(input, localDateString(Date.now()));
       if (!parsed.ok) {
         setError({ place: 'purchase', field: parsed.field, message: parsed.message });
         return false;
       }
-      return patch('purchase', parsed.patch, (updated) =>
-        updated.purchase_price === null && updated.purchase_date === null
-          ? '구매 기록을 지웠습니다.'
-          : '구매 기록을 저장했습니다.',
+      return changePurchases(
+        () => requestAddPurchase(itemId, parsed.purchase),
+        '결제 기록을 더했습니다.',
       );
     },
-    [patch],
+    [itemId, changePurchases],
+  );
+
+  const removePurchase = useCallback(
+    (purchaseId: number): Promise<boolean> =>
+      changePurchases(
+        () => requestRemovePurchase(itemId, purchaseId),
+        '결제 기록을 지웠습니다.',
+      ),
+    [itemId, changePurchases],
+  );
+
+  // 지운 뒤에는 화면이 목록으로 옮겨 가므로 여기서는 값을 건드리지 않는다. 알리는 것도 목록이 한다.
+  const remove = useCallback(
+    (): Promise<boolean> => change('delete', () => deleteItem(itemId), () => null),
+    [itemId, change],
   );
 
   const now = useNow();
@@ -235,7 +308,10 @@ export function useItemDetail(itemId: number): DetailScreen {
     rename,
     changeStatus,
     setTracking,
-    savePurchase,
+    setQuantity,
+    addPurchase,
+    removePurchase,
+    remove,
     clearError,
   };
 }

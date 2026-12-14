@@ -2,11 +2,19 @@ import { requestJson } from './apiClient';
 import { ApiError } from './apiError';
 import { isBoolean, isNullable, isNumber, isRecord, isString } from './guards';
 import { parseItem } from './itemsApi';
-import type { Stats, StatusTotal, YearSpending } from './types';
+import type { ReservedTotal, Stats, StatusTotal, YearSpending } from './types';
 
 function parseTotal(value: unknown): StatusTotal {
   if (isRecord(value) && isNumber(value.count) && isNumber(value.amount)) {
     return { count: value.count, amount: value.amount };
+  }
+  throw ApiError.client('bad_response');
+}
+
+/** 예약 상품의 합. 남은 금액과 함께 이미 낸 돈이 온다. */
+function parseReservedTotal(value: unknown): ReservedTotal {
+  if (isRecord(value) && isNumber(value.paid_amount)) {
+    return { ...parseTotal(value), paid_amount: value.paid_amount };
   }
   throw ApiError.client('bad_response');
 }
@@ -65,7 +73,7 @@ export async function fetchStats(): Promise<Stats> {
           amount: wanted.amount,
           change: wanted.change,
           wishlist: parseTotal(wanted.wishlist),
-          reserved: parseTotal(wanted.reserved),
+          reserved: parseReservedTotal(wanted.reserved),
         },
         owned: {
           count: owned.count,

@@ -1,6 +1,13 @@
 import type { PriceChangeList } from '../../controllers/useStatsScreen';
 import { STATUS_LABELS } from '../../models/labels';
-import { CHANGE_FILTERS, priceChange, type ChangeFilter } from '../../models/priceChange';
+import {
+  CHANGE_BASES,
+  CHANGE_FILTERS,
+  changeKinds,
+  priceChangeSince,
+  type ChangeBasis,
+  type ChangeFilter,
+} from '../../models/priceChange';
 import type { Item } from '../../models/types';
 import { FetchedTime } from '../common/FetchedTime';
 import { ItemLink } from '../common/ItemLink';
@@ -21,26 +28,39 @@ interface Props {
 
 const TITLE_ID = 'price-changes-title';
 
+const BASIS_LABELS: Record<ChangeBasis, string> = {
+  first: '등록 때',
+  week: '7일 전',
+};
+
+const BASIS_OPTIONS = CHANGE_BASES.map((value) => ({ value, label: BASIS_LABELS[value] }));
+
 const FILTER_LABELS: Record<ChangeFilter, string> = {
   all: '전체',
   down: '내림',
   up: '오름',
   soldout: '품절',
+  restock: '재입고',
 };
 
 const SKELETON_ROWS = [0, 1];
 
 function ChangeRow({
   item,
+  basis,
   now,
   onOpenItem,
 }: {
   item: Item;
+  /** 비교 기준. 변동액과 재입고 여부가 이것에 따라 바뀐다. */
+  basis: ChangeBasis;
   now: number;
   onOpenItem: (itemId: number, link: HTMLElement) => void;
 }) {
+  // 가격 앞의 `품절`은 지금의 상태다. 기준과 상관없이 목록 화면의 줄과 같게 적는다.
   const soldOut = item.sold_out === true;
-  const change = priceChange(item);
+  const { restock } = changeKinds(item, basis);
+  const change = priceChangeSince(item, basis);
   const changed = change !== null && change !== 0;
 
   return (
@@ -63,11 +83,12 @@ function ChangeRow({
         </p>
       </div>
       <div className="change-row__figures">
-        <Price price={item.price} soldOut={soldOut} />
-        {(soldOut || changed) && (
+        <Price price={item.price} soldOut={soldOut} restock={restock} />
+        {(soldOut || restock || changed) && (
           <p className="change-row__delta">
-            {/* 좁은 화면에서는 품절을 가격 앞이 아니라 이 줄에 굵게 적는다. 둘 중 하나만 보인다. */}
+            {/* 좁은 화면에서는 품절과 재입고를 가격 앞이 아니라 이 줄에 굵게 적는다. 둘 중 하나만 보인다. */}
             {soldOut && <span className="change-row__soldout">품절</span>}
+            {restock && <span className="change-row__restock">재입고</span>}
             <PriceChange change={change} />
           </p>
         )}
@@ -77,8 +98,8 @@ function ChangeRow({
 }
 
 /**
- * 가격 변동 구역 (docs/screens.md 4.2): 위시리스트와 예약 상품 가운데 가격이 등록 때와 다르거나
- * 품절인 것을, 고른 것(전체·내림·오름·품절)에 해당하는 것만 보여 준다.
+ * 가격 변동 구역 (docs/screens.md 4.2): 위시리스트와 예약 상품 가운데 고른 기준(등록 때, 7일 전)에서
+ * 가격이 바뀌었거나 품절·재입고인 것을, 고른 것(전체·내림·오름·품절·재입고)에 해당하는 것만 보여 준다.
  */
 export function PriceChanges({ changes, loading, now, onOpenItem }: Props) {
   const filterOptions = CHANGE_FILTERS.map((value) => ({
@@ -111,7 +132,13 @@ export function PriceChanges({ changes, loading, now, onOpenItem }: Props) {
     content = (
       <ul className="change-rows" role="list" aria-labelledby={TITLE_ID}>
         {changes.items.map((item) => (
-          <ChangeRow key={item.id} item={item} now={now} onOpenItem={onOpenItem} />
+          <ChangeRow
+            key={item.id}
+            item={item}
+            basis={changes.basis}
+            now={now}
+            onOpenItem={onOpenItem}
+          />
         ))}
       </ul>
     );
@@ -123,7 +150,14 @@ export function PriceChanges({ changes, loading, now, onOpenItem }: Props) {
         <h2 id={TITLE_ID} className="stats-section__title">
           가격 변동
         </h2>
-        <p className="stats-section__note">등록 때와 비교</p>
+        <TextFilters
+          className="stats-section__basis"
+          label="비교 기준"
+          idPrefix="change-basis"
+          options={BASIS_OPTIONS}
+          value={changes.basis}
+          onChange={changes.setBasis}
+        />
       </div>
       <TextFilters
         label="변동"

@@ -7,7 +7,10 @@ import { isRecord } from './guards';
  */
 export const REQUEST_TIMEOUT_MS = 90_000;
 
-type Method = 'GET' | 'POST' | 'PATCH';
+type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+
+/** 본문이 없는 성공 응답. 상품 삭제가 이것을 돌려준다. */
+const NO_CONTENT = 204;
 
 async function readJson(response: Response): Promise<unknown> {
   try {
@@ -17,7 +20,7 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 
-/** 오류 응답(docs/api.md 5장)에서 코드와 문구를 꺼낸다. 형식이 다르면 일반 문구를 쓴다. */
+/** 오류 응답(docs/api.md 7장)에서 코드와 문구를 꺼낸다. 형식이 다르면 일반 문구를 쓴다. */
 function toApiError(status: number, body: unknown): ApiError {
   if (isRecord(body) && isRecord(body.error)) {
     const { code, message } = body.error;
@@ -29,10 +32,10 @@ function toApiError(status: number, body: unknown): ApiError {
 }
 
 /**
- * `/api/...` 주소로 요청을 보내고 JSON 본문을 돌려준다.
- * 실패하면 항상 `ApiError`를 던진다.
+ * 요청을 보내고 응답의 JSON 본문을 돌려준다. `body`는 이미 JSON으로 적힌 본문이다.
+ * 본문이 없는 성공 응답(204)이면 `undefined`를 돌려준다. 실패하면 항상 `ApiError`를 던진다.
  */
-export async function requestJson(method: Method, path: string, body?: unknown): Promise<unknown> {
+async function send(method: Method, path: string, body?: BodyInit): Promise<unknown> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   const init: RequestInit = {
     method,
@@ -42,7 +45,7 @@ export async function requestJson(method: Method, path: string, body?: unknown):
   };
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
-    init.body = JSON.stringify(body);
+    init.body = body;
   }
 
   let response: Response;
@@ -63,5 +66,24 @@ export async function requestJson(method: Method, path: string, body?: unknown):
     throw toApiError(response.status, errorBody);
   }
 
+  if (response.status === NO_CONTENT) {
+    return undefined;
+  }
   return readJson(response);
+}
+
+/**
+ * `/api/...` 주소로 요청을 보내고 JSON 본문을 돌려준다. `body`는 JSON으로 바꿔 보낸다.
+ * 본문이 없는 성공 응답(204)이면 `undefined`를 돌려준다. 실패하면 항상 `ApiError`를 던진다.
+ */
+export async function requestJson(method: Method, path: string, body?: unknown): Promise<unknown> {
+  return send(method, path, body === undefined ? undefined : JSON.stringify(body));
+}
+
+/**
+ * JSON 파일의 내용을 고치지 않고 그대로 본문으로 보낸다. 백업 파일의 확인과 되돌리기에 쓴다.
+ * 읽어서 다시 적지 않으므로 서버가 받는 것이 파일에 든 것과 한 글자도 다르지 않다.
+ */
+export async function postJsonFile(path: string, content: ArrayBuffer): Promise<unknown> {
+  return send('POST', path, content);
 }

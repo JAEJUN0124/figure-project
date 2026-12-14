@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { requestJson } from './apiClient';
+import { postJsonFile, requestJson } from './apiClient';
 import { ApiError, FALLBACK_MESSAGES } from './apiError';
-import { fetchItemList, registerItem, updateItem } from './itemsApi';
+import { deleteItem, fetchItemList, registerItem, updateItem } from './itemsApi';
 
 const ITEM = {
   id: 1,
@@ -14,10 +14,13 @@ const ITEM = {
   price: 32900,
   sold_out: false,
   first_price: 34900,
+  first_sold_out: false,
+  week_ago_price: 34900,
+  week_ago_sold_out: false,
   lowest_price: 32900,
   data_status: 'ok',
-  purchase_price: null,
-  purchase_date: null,
+  quantity: 1,
+  paid_amount: 0,
   last_fetched_at: '2026-11-30T04:00:12Z',
   created_at: '2026-11-29T11:20:00Z',
 };
@@ -91,6 +94,58 @@ describe('requestJson', () => {
     const error = await catchError(requestJson('GET', '/api/items'));
     expect(error.code).toBe('bad_response');
   });
+
+  it('본문이 없는 성공 응답(204)은 읽지 않고 undefined를 돌려준다', async () => {
+    const mock = stubFetch(async () => new Response(null, { status: 204 }));
+    await expect(requestJson('DELETE', '/api/items/1')).resolves.toBeUndefined();
+
+    const [path, init] = mock.mock.calls[0] ?? [];
+    expect(path).toBe('/api/items/1');
+    expect(init?.method).toBe('DELETE');
+    expect(init?.body).toBeUndefined();
+    expect(init?.headers).not.toHaveProperty('Content-Type');
+  });
+
+  it('본문이 없는 요청이 실패하면 오류 응답의 문구를 전한다', async () => {
+    stubFetch(async () =>
+      jsonResponse(404, {
+        error: {
+          code: 'item_not_found',
+          message: '상품을 찾을 수 없습니다. 목록을 새로 고쳐 주세요.',
+        },
+      }),
+    );
+    const error = await catchError(requestJson('DELETE', '/api/items/9'));
+    expect(error.code).toBe('item_not_found');
+    expect(error.status).toBe(404);
+  });
+});
+
+describe('postJsonFile', () => {
+  it('파일의 내용을 고치지 않고 JSON 본문으로 보낸다', async () => {
+    const mock = stubFetch(async () => jsonResponse(200, { ok: true }));
+    // 다시 적으면 달라질 모양(빈칸, 줄 바꿈)을 일부러 넣는다.
+    const content = new TextEncoder().encode('{ "app" : "FigureVault",\n  "format": 1 }').buffer;
+
+    await expect(postJsonFile('/api/backup/check', content)).resolves.toEqual({ ok: true });
+
+    const [path, init] = mock.mock.calls[0] ?? [];
+    expect(path).toBe('/api/backup/check');
+    expect(init?.method).toBe('POST');
+    expect(init?.headers).toMatchObject({ 'Content-Type': 'application/json' });
+    expect(init?.body).toBe(content);
+  });
+
+  it('오류 응답의 문구와 코드를 그대로 전한다', async () => {
+    stubFetch(async () =>
+      jsonResponse(413, {
+        error: { code: 'backup_too_large', message: '백업 파일이 너무 큽니다.' },
+      }),
+    );
+    const error = await catchError(postJsonFile('/api/backup/restore', new ArrayBuffer(1)));
+    expect(error.code).toBe('backup_too_large');
+    expect(error.message).toBe('백업 파일이 너무 큽니다.');
+  });
 });
 
 describe('itemsApi', () => {
@@ -136,5 +191,15 @@ describe('itemsApi', () => {
     stubFetch(async () => jsonResponse(200, { ...ITEM, status: 'sold' }));
     const error = await catchError(updateItem(1, { tracking: false }));
     expect(error.code).toBe('bad_response');
+  });
+
+  it('삭제는 본문 없이 보내고 본문 없는 응답을 성공으로 본다', async () => {
+    const mock = stubFetch(async () => new Response(null, { status: 204 }));
+    await expect(deleteItem(7)).resolves.toBeUndefined();
+
+    const [path, init] = mock.mock.calls[0] ?? [];
+    expect(path).toBe('/api/items/7');
+    expect(init?.method).toBe('DELETE');
+    expect(init?.body).toBeUndefined();
   });
 });

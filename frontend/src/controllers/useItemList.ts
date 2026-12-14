@@ -1,19 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toErrorMessage } from '../models/apiError';
 import { isQuietListFresh, revisitAction } from '../models/freshness';
+import { buildListView, matchesFind, type ListSort, type StatusFilter } from '../models/itemList';
 import { fetchItemList, updateItem } from '../models/itemsApi';
 import { STATUS_LABELS } from '../models/labels';
-import {
-  ITEM_STATUSES,
-  NAME_MAX_LENGTH,
-  type Item,
-  type ItemPatch,
-  type ItemStatus,
-} from '../models/types';
-
-export type StatusFilter = 'all' | ItemStatus;
-
-export const STATUS_FILTERS: readonly StatusFilter[] = ['all', ...ITEM_STATUSES];
+import { NAME_MAX_LENGTH, type Item, type ItemPatch, type ItemStatus } from '../models/types';
 
 export type ListLoad = { phase: 'loading' } | { phase: 'failed' } | { phase: 'ready' };
 
@@ -31,10 +22,16 @@ export interface ItemListController {
   load: ListLoad;
   /** 등록한 상품 전체. 최근에 등록한 상품이 앞에 온다. */
   items: Item[];
-  /** 고른 상태에 해당하는 상품. */
+  /** 찾는 말과 고른 상태에 맞는 상품을 고른 정렬대로 놓은 것. */
   visibleItems: Item[];
   filter: StatusFilter;
+  /** 목록 안에서 찾는 말. 적는 그대로다. */
+  find: string;
+  sort: ListSort;
+  /** 상태 고르기 옆에 붙이는 수. 찾는 동안에는 찾은 것만 센다. */
   counts: Record<StatusFilter, number>;
+  /** 찾는 말에 맞는 상품이 하나도 없다. */
+  nothingFound: boolean;
   /** 추적 중인 상품 수와 한도. 목록을 아직 모르면 null. */
   tracked: TrackedCount | null;
   /** 상품 번호(id)별로 그 줄 아래에 보여 줄 실패 이유. */
@@ -42,11 +39,15 @@ export interface ItemListController {
   /** 서버 응답을 기다리는 상품의 id. */
   savingIds: ReadonlySet<number>;
   setFilter: (filter: StatusFilter) => void;
+  setFind: (find: string) => void;
+  setSort: (sort: ListSort) => void;
   /** 처음부터 다시 불러온다. 그동안 목록 자리에는 불러오는 중 표시가 놓인다. */
   reload: () => void;
   /** 보이던 줄을 그대로 둔 채 조용히 다시 읽는다. 실패하면 앞의 값을 그대로 둔다. */
   refresh: () => void;
   addItem: (item: Item) => void;
+  /** 다른 화면에서 지운 상품의 줄을 뺀다. */
+  removeItem: (id: number) => void;
   rename: (id: number, name: string) => Promise<boolean>;
   changeStatus: (id: number, status: ItemStatus) => Promise<boolean>;
   setTracking: (id: number, tracking: boolean) => Promise<boolean>;
@@ -62,19 +63,21 @@ function without<T>(record: Readonly<Record<number, T>>, id: number): Record<num
   return next;
 }
 
-/** 목록 불러오기, 상태 고르기, 상품 수정(이름·상태·추적)을 맡는다. */
+/** 목록 불러오기, 상태 고르기와 찾기·정렬, 상품 수정(이름·상태·추적)을 맡는다. */
 export function useItemList({ announce }: Options): ItemListController {
   const [load, setLoad] = useState<ListLoad>({ phase: 'loading' });
   const [items, setItems] = useState<Item[]>([]);
   const [trackedLimit, setTrackedLimit] = useState<number | null>(null);
   const [filter, setFilter] = useState<StatusFilter>('all');
+  const [find, setFind] = useState('');
+  const [sort, setSort] = useState<ListSort>('recent');
   const [rowErrors, setRowErrors] = useState<Record<number, string>>({});
   const [savingIds, setSavingIds] = useState<ReadonlySet<number>>(() => new Set());
   const loadSeq = useRef(0);
   const savingRef = useRef(new Set<number>());
   // 조용히 다시 읽을지 정할 때 쓴다. 화면에 반영되기 전의 값도 알아야 해서 따로 둔다.
   const phaseRef = useRef<ListLoad['phase']>('loading');
-  /** 이 화면에서 목록을 바꿀 때마다(수정, 등록) 올린다. */
+  /** 이 화면에서 목록을 바꿀 때마다(수정, 등록, 삭제) 올린다. */
   const editSeq = useRef(0);
 
   const changeLoad = useCallback((next: ListLoad) => {
@@ -144,6 +147,15 @@ export function useItemList({ announce }: Options): ItemListController {
     setItems((current) => [item, ...current.filter((other) => other.id !== item.id)]);
     // 새 상품은 위시리스트로 들어온다. 다른 상태만 보고 있었다면 새 상품이 보이게 전체로 옮긴다.
     setFilter((current) => (current === 'all' || current === item.status ? current : 'all'));
+    // 찾는 말에 맞지 않는 상품이면 같은 까닭으로 찾는 말을 지운다.
+    setFind((current) => (matchesFind(item.name, current) ? current : ''));
+  }, []);
+
+  const removeItem = useCallback((id: number) => {
+    // 읽는 중이던 조용한 읽기의 응답에는 지운 상품이 들어 있을 수 있다. 버리게 한다.
+    editSeq.current += 1;
+    setItems((current) => current.filter((item) => item.id !== id));
+    setRowErrors((current) => without(current, id));
   }, []);
 
   const clearRowError = useCallback((id: number) => {
@@ -224,19 +236,6 @@ export function useItemList({ announce }: Options): ItemListController {
     [patchItem],
   );
 
-  const counts = useMemo(() => {
-    const result: Record<StatusFilter, number> = {
-      all: items.length,
-      wishlist: 0,
-      reserved: 0,
-      owned: 0,
-    };
-    for (const item of items) {
-      result[item.status] += 1;
-    }
-    return result;
-  }, [items]);
-
   // 서버의 추적 수는 추적이 켜진 상품의 수와 같다. 수정할 때마다 다시 묻지 않고 여기서 센다.
   const tracked = useMemo<TrackedCount | null>(() => {
     if (load.phase !== 'ready' || trackedLimit === null) {
@@ -245,24 +244,30 @@ export function useItemList({ announce }: Options): ItemListController {
     return { count: items.filter((item) => item.tracking).length, limit: trackedLimit };
   }, [items, load.phase, trackedLimit]);
 
-  const visibleItems = useMemo(
-    () => (filter === 'all' ? items : items.filter((item) => item.status === filter)),
-    [filter, items],
+  const view = useMemo(
+    () => buildListView(items, { status: filter, find, sort }),
+    [items, filter, find, sort],
   );
 
   return {
     load,
     items,
-    visibleItems,
+    visibleItems: view.visible,
     filter,
-    counts,
+    find,
+    sort,
+    counts: view.counts,
+    nothingFound: view.nothingFound,
     tracked,
     rowErrors,
     savingIds,
     setFilter,
+    setFind,
+    setSort,
     reload,
     refresh,
     addItem,
+    removeItem,
     rename,
     changeStatus,
     setTracking,

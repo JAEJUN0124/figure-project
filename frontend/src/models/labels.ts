@@ -1,5 +1,5 @@
 import type { Screen } from './route';
-import { ITEM_STATUSES, type DataStatus, type ItemStatus } from './types';
+import { ITEM_STATUSES, type DataStatus, type ItemStatus, type SettingKey } from './types';
 
 export const APP_NAME = 'FigureVault';
 
@@ -33,4 +33,10 @@ export const DATA_STATUS_LABELS: Record<DataStatus, string | null> = {
   stale: '갱신 지연',
   failed: '수집 실패',
   halted: '수집 중지',
+};
+
+/** 통계 화면 수집 구역의 스위치 이름. */
+export const SETTING_LABELS: Record<SettingKey, string> = {
+  autostart: '시작할 때 실행',
+  notify: '변동 알림',
 };

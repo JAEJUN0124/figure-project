@@ -1,5 +1,6 @@
-import { STATUS_FILTERS, type StatusFilter } from '../../controllers/useItemList';
-import { useListScreen } from '../../controllers/useListScreen';
+import { useEffect } from 'react';
+import { useListScreen, type RemovedItem } from '../../controllers/useListScreen';
+import { STATUS_FILTERS, type StatusFilter } from '../../models/itemList';
 import { STATUS_LABELS } from '../../models/labels';
 import type { ItemStatus } from '../../models/types';
 import { focusIfLostSoon } from '../common/focus';
@@ -8,7 +9,8 @@ import { PageShell } from '../common/PageShell';
 import { TextFilters, textFilterId } from '../common/TextFilters';
 import { Counters } from './Counters';
 import { ItemRow } from './ItemRow';
-import { EmptyFilter, EmptyList, ListLoadFailed, ListSkeleton } from './ListStates';
+import { EmptyFilter, EmptyList, ListLoadFailed, ListSkeleton, NothingFound } from './ListStates';
+import { ListTools } from './ListTools';
 import { RegisterForm } from './RegisterForm';
 
 const FILTER_ID_PREFIX = 'status-filter';
@@ -22,14 +24,30 @@ function focusFilterIfFocusLost(filter: StatusFilter) {
 interface Props {
   /** 목록이 지금 보이는 화면인지. 다른 화면을 보는 동안에도 목록은 남아 있다. */
   shown: boolean;
+  /** 상세 화면에서 방금 지운 상품. 그 줄을 목록에서 뺀다. 없으면 null. */
+  removed: RemovedItem | null;
+  /** 바뀔 때마다 목록을 처음부터 다시 읽는다. 백업에서 되돌렸을 때 바뀐다. */
+  reloadKey: number;
   /** 상품명을 눌렀을 때 상세 화면으로 옮긴다. */
   onOpenItem: (itemId: number, link: HTMLElement) => void;
 }
 
-/** 목록 화면 (docs/screens.md 2장): 등록 영역, 상태 고르기, 상품 목록. */
-export function ListPage({ shown, onOpenItem }: Props) {
-  const { collector, registration, list, notice, now, reload } = useListScreen({ shown });
+/** 목록 화면 (docs/screens.md 2장): 등록 영역, 상태 고르기와 찾기·정렬, 상품 목록. */
+export function ListPage({ shown, removed, reloadKey, onOpenItem }: Props) {
+  const { collector, registration, list, notice, now, reload } = useListScreen({
+    shown,
+    removed,
+    reloadKey,
+  });
   const { load, filter } = list;
+
+  // 상품을 지우고 돌아오면 눌렀던 상품명 링크가 줄과 함께 사라진다. 초점을 상태 버튼으로 옮긴다.
+  useEffect(() => {
+    if (removed !== null) {
+      focusFilterIfFocusLost(filter);
+    }
+    // 지운 직후에 한 번만 옮긴다. 그 뒤에 고른 상태를 바꿀 때는 옮기지 않으므로 `filter`는 넣지 않는다.
+  }, [removed]);
 
   const handleChangeStatus = async (id: number, status: ItemStatus) => {
     const changed = await list.changeStatus(id, status);
@@ -57,6 +75,8 @@ export function ListPage({ shown, onOpenItem }: Props) {
     content = <ListLoadFailed onRetry={handleRetry} />;
   } else if (list.items.length === 0) {
     content = <EmptyList />;
+  } else if (list.nothingFound) {
+    content = <NothingFound />;
   } else if (list.visibleItems.length === 0) {
     content = <EmptyFilter />;
   } else {
@@ -85,13 +105,16 @@ export function ListPage({ shown, onOpenItem }: Props) {
       topRight={<Counters tracked={list.tracked} collector={collector} />}
       band={<RegisterForm registration={registration} />}
     >
-      <TextFilters
-        label="상태"
-        idPrefix={FILTER_ID_PREFIX}
-        options={filterOptions}
-        value={filter}
-        onChange={list.setFilter}
-      />
+      <div className="list-tools">
+        <TextFilters
+          label="상태"
+          idPrefix={FILTER_ID_PREFIX}
+          options={filterOptions}
+          value={filter}
+          onChange={list.setFilter}
+        />
+        <ListTools find={list.find} sort={list.sort} onFind={list.setFind} onSort={list.setSort} />
+      </div>
       {content}
       <LiveNotice notice={notice} />
     </PageShell>

@@ -13,10 +13,13 @@ const ITEM = {
   price: 32900,
   sold_out: false,
   first_price: 34900,
+  first_sold_out: false,
+  week_ago_price: 34900,
+  week_ago_sold_out: false,
   lowest_price: 32900,
   data_status: 'ok',
-  purchase_price: null,
-  purchase_date: null,
+  quantity: 1,
+  paid_amount: 0,
   last_fetched_at: '2026-11-30T04:00:12Z',
   created_at: '2026-11-29T11:20:00Z',
 };
@@ -33,7 +36,7 @@ const STATS = {
     amount: 1498900,
     change: 19000,
     wishlist: { count: 3, amount: 600900 },
-    reserved: { count: 2, amount: 898000 },
+    reserved: { count: 2, amount: 768000, paid_amount: 130000 },
   },
   owned: { count: 7, amount: 2184000, this_year_amount: 1839000 },
   changed_items: [ITEM, { ...ITEM, id: 2, status: 'reserved', price: 499000, sold_out: true }],
@@ -111,7 +114,17 @@ describe('fetchStats', () => {
     expect(await fetchStats()).toEqual(STATS);
   });
 
-  it('산 것의 합계와 올해 구매금액을 읽는다', async () => {
+  it('예약의 남은 금액과 이미 낸 돈을 읽는다', async () => {
+    stubJson(STATS);
+
+    expect((await fetchStats()).wanted.reserved).toEqual({
+      count: 2,
+      amount: 768000,
+      paid_amount: 130000,
+    });
+  });
+
+  it('산 것의 합계와 올해 낸 돈을 읽는다', async () => {
     stubJson(STATS);
 
     expect((await fetchStats()).owned).toEqual({
@@ -131,7 +144,7 @@ describe('fetchStats', () => {
     expect(spending[1]?.months).toHaveLength(12);
   });
 
-  it('구매 기록이 하나도 없는 응답도 읽는다', async () => {
+  it('결제 기록이 하나도 없는 응답도 읽는다', async () => {
     stubJson({ ...STATS, owned: { count: 2, amount: 0, this_year_amount: 0 }, spending: [] });
 
     const stats = await fetchStats();
@@ -172,17 +185,33 @@ describe('fetchStats', () => {
     ['바뀐 상품이 배열이 아님', { ...STATS, changed_items: {} }],
     ['바뀐 상품의 모양이 다름', { ...STATS, changed_items: [{ ...ITEM, data_status: undefined }] }],
     ['상태별 값이 빠짐', { ...STATS, wanted: { ...STATS.wanted, reserved: null } }],
+    // 단계 5부터는 예약 상품이 이미 낸 돈이 꼭 있어야 한다.
+    [
+      '예약의 낸 돈이 빠짐',
+      { ...STATS, wanted: { ...STATS.wanted, reserved: { count: 2, amount: 768000 } } },
+    ],
+    [
+      '예약의 낸 돈이 글자',
+      {
+        ...STATS,
+        wanted: { ...STATS.wanted, reserved: { count: 2, amount: 768000, paid_amount: '130000' } },
+      },
+    ],
+    [
+      '바뀐 상품에 7일 전 가격이 없음',
+      { ...STATS, changed_items: [{ ...ITEM, week_ago_price: undefined }] },
+    ],
     ['보유 수가 빠짐', { ...STATS, owned: { ...STATS.owned, count: undefined } }],
     // 단계 3부터는 산 것의 금액과 연도별 지출이 꼭 있어야 한다.
     ['단계 2의 보유(수만 있음)', { ...STATS, owned: { count: 7 } }],
     ['산 것의 합계가 빠짐', { ...STATS, owned: { ...STATS.owned, amount: undefined } }],
-    ['올해 구매금액이 빠짐', { ...STATS, owned: { ...STATS.owned, this_year_amount: undefined } }],
-    ['올해 구매금액이 글자', { ...STATS, owned: { ...STATS.owned, this_year_amount: '1839000' } }],
+    ['올해 낸 돈이 빠짐', { ...STATS, owned: { ...STATS.owned, this_year_amount: undefined } }],
+    ['올해 낸 돈이 글자', { ...STATS, owned: { ...STATS.owned, this_year_amount: '1839000' } }],
     ['연도별 지출이 빠짐', { ...STATS, spending: undefined }],
     ['연도별 지출이 배열이 아님', { ...STATS, spending: { 2026: YEAR_2026 } }],
     ['지출의 연도가 글자', { ...STATS, spending: [{ ...YEAR_2026, year: '2026' }] }],
     ['지출의 합계가 빠짐', { ...STATS, spending: [{ ...YEAR_2026, amount: undefined }] }],
-    ['지출의 개수가 빠짐', { ...STATS, spending: [{ ...YEAR_2026, count: undefined }] }],
+    ['지출의 건수가 빠짐', { ...STATS, spending: [{ ...YEAR_2026, count: undefined }] }],
     ['월별 값이 빠짐', { ...STATS, spending: [{ ...YEAR_2026, months: undefined }] }],
     ['월별 값이 11개', { ...STATS, spending: [{ ...YEAR_2026, months: YEAR_2026.months.slice(1) }] }],
     ['월별 값이 13개', { ...STATS, spending: [{ ...YEAR_2026, months: [...YEAR_2026.months, 0] }] }],

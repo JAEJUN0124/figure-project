@@ -6,11 +6,11 @@ import {
   countDigits,
   editAmountInput,
   formatAmountInput,
-  initialPurchaseInput,
   localDateString,
   parsePurchaseInput,
-  PURCHASE_PRICE_MAX,
-  recordedPurchaseInput,
+  prefilledAmount,
+  PURCHASE_AMOUNT_MAX,
+  remainingAmount,
   type AmountEditKind,
 } from './purchase';
 
@@ -231,97 +231,72 @@ describe('caretAfterDigits', () => {
   });
 });
 
-describe('initialPurchaseInput', () => {
-  it('적어 둔 기록이 없으면 마지막으로 수집한 가격과 오늘을 미리 넣는다', () => {
-    const input = initialPurchaseInput(
-      { price: 345000, purchase_price: null, purchase_date: null },
-      TODAY,
-    );
-    expect(input).toEqual({ amount: '345,000', date: TODAY });
+describe('remainingAmount', () => {
+  it('현재가에 수량을 곱하고 낸 돈을 뺀다', () => {
+    expect(remainingAmount({ price: 349000, quantity: 2, paid_amount: 130000 })).toBe(568000);
+    expect(remainingAmount({ price: 70000, quantity: 1, paid_amount: 0 })).toBe(70000);
   });
 
-  it('수집한 가격도 없으면 구매금액은 비워 둔다', () => {
-    const input = initialPurchaseInput(
-      { price: null, purchase_price: null, purchase_date: null },
-      TODAY,
-    );
-    expect(input).toEqual({ amount: '', date: TODAY });
+  it('다 냈으면 0, 더 냈으면 음수다', () => {
+    expect(remainingAmount({ price: 330000, quantity: 1, paid_amount: 330000 })).toBe(0);
+    expect(remainingAmount({ price: 330000, quantity: 1, paid_amount: 340000 })).toBe(-10000);
   });
 
-  it('적어 둔 기록이 있으면 그 값을 넣는다', () => {
-    const input = initialPurchaseInput(
-      { price: 345000, purchase_price: 330000, purchase_date: '2026-11-28' },
-      TODAY,
-    );
-    expect(input).toEqual({ amount: '330,000', date: '2026-11-28' });
+  it('가격을 모르면 null', () => {
+    expect(remainingAmount({ price: null, quantity: 2, paid_amount: 0 })).toBeNull();
+  });
+});
+
+describe('prefilledAmount', () => {
+  it('남은 금액을 천 단위로 끊어 넣는다', () => {
+    expect(prefilledAmount({ price: 349000, quantity: 2, paid_amount: 130000 })).toBe('568,000');
   });
 
-  it('한쪽만 적어 둔 기록은 없는 쪽을 미리 채우지 않는다', () => {
-    expect(
-      initialPurchaseInput({ price: 345000, purchase_price: 330000, purchase_date: null }, TODAY),
-    ).toEqual({ amount: '330,000', date: '' });
-    expect(
-      initialPurchaseInput(
-        { price: 345000, purchase_price: null, purchase_date: '2026-11-28' },
-        TODAY,
-      ),
-    ).toEqual({ amount: '', date: '2026-11-28' });
+  it('결제 기록이 없으면 현재가에 수량을 곱한 값이다', () => {
+    expect(prefilledAmount({ price: 345000, quantity: 1, paid_amount: 0 })).toBe('345,000');
+    expect(prefilledAmount({ price: 345000, quantity: 3, paid_amount: 0 })).toBe('1,035,000');
   });
 
-  it('기록을 지운 뒤에 쓸 값은 미리 채우지 않고 비워 둔다', () => {
-    expect(recordedPurchaseInput({ purchase_price: null, purchase_date: null })).toEqual({
-      amount: '',
-      date: '',
-    });
-    expect(recordedPurchaseInput({ purchase_price: 330000, purchase_date: '2026-11-28' })).toEqual({
-      amount: '330,000',
-      date: '2026-11-28',
-    });
+  it('남은 금액이 0 이하이면 비워 둔다', () => {
+    expect(prefilledAmount({ price: 330000, quantity: 1, paid_amount: 330000 })).toBe('');
+    expect(prefilledAmount({ price: 330000, quantity: 1, paid_amount: 400000 })).toBe('');
   });
 
-  it('0원으로 적어 둔 기록도 기록이다', () => {
-    const input = initialPurchaseInput(
-      { price: 345000, purchase_price: 0, purchase_date: '2026-11-28' },
-      TODAY,
-    );
-    expect(input.amount).toBe('0');
+  it('가격을 모르면 비워 둔다', () => {
+    expect(prefilledAmount({ price: null, quantity: 1, paid_amount: 0 })).toBe('');
   });
 });
 
 describe('parsePurchaseInput', () => {
-  it('천 단위로 끊은 금액을 정수로 바꿔 구매일과 함께 보낸다', () => {
+  it('천 단위로 끊은 금액을 정수로 바꿔 결제일과 함께 보낸다', () => {
     expect(parsePurchaseInput({ amount: '330,000', date: '2026-11-03' }, TODAY)).toEqual({
       ok: true,
-      patch: { purchase_price: 330000, purchase_date: '2026-11-03' },
+      purchase: { amount: 330000, date: '2026-11-03' },
     });
   });
 
-  it('구매금액을 비웠으면 기록을 지운다', () => {
-    const cleared = { ok: true, patch: { purchase_price: null, purchase_date: null } };
-    expect(parsePurchaseInput({ amount: '', date: '2026-11-03' }, TODAY)).toEqual(cleared);
-    expect(parsePurchaseInput({ amount: '   ', date: '' }, TODAY)).toEqual(cleared);
-    // 지울 때는 구매일에 무엇이 적혀 있든 따지지 않는다.
-    expect(parsePurchaseInput({ amount: '', date: '2099-01-01' }, TODAY)).toEqual(cleared);
-    expect(parsePurchaseInput({ amount: '', date: '', dateUnreadable: true }, TODAY)).toEqual(
-      cleared,
-    );
+  it('결제금액을 비웠으면 이유를 돌려준다', () => {
+    for (const amount of ['', '   ']) {
+      const result = parsePurchaseInput({ amount, date: '2026-11-03' }, TODAY);
+      expect(field(result)).toBe('amount');
+      expect(message(result)).toBe('입력한 값을 확인해 주세요.');
+    }
   });
 
-  it('구매일을 비웠으면 구매금액만 적는다', () => {
-    expect(parsePurchaseInput({ amount: '330,000', date: '' }, TODAY)).toEqual({
-      ok: true,
-      patch: { purchase_price: 330000, purchase_date: null },
-    });
+  it('결제일을 비웠으면 이유를 돌려준다', () => {
+    const result = parsePurchaseInput({ amount: '330,000', date: '' }, TODAY);
+    expect(field(result)).toBe('date');
+    expect(message(result)).toBe('결제일은 2000년 1월 1일부터 오늘까지 넣을 수 있습니다.');
   });
 
   it('0원과 1억 원은 넣을 수 있다', () => {
     expect(parsePurchaseInput({ amount: '0', date: TODAY }, TODAY)).toMatchObject({
       ok: true,
-      patch: { purchase_price: 0 },
+      purchase: { amount: 0 },
     });
     expect(parsePurchaseInput({ amount: '100,000,000', date: TODAY }, TODAY)).toMatchObject({
       ok: true,
-      patch: { purchase_price: PURCHASE_PRICE_MAX },
+      purchase: { amount: PURCHASE_AMOUNT_MAX },
     });
   });
 
@@ -329,7 +304,7 @@ describe('parsePurchaseInput', () => {
     '1억 원을 넘는 금액(%s)은 이유를 돌려준다',
     (amount) => {
       expect(message(parsePurchaseInput({ amount, date: TODAY }, TODAY))).toBe(
-        '구매금액은 1억 원까지 넣을 수 있습니다.',
+        '결제금액은 1억 원까지 넣을 수 있습니다.',
       );
     },
   );
@@ -348,13 +323,13 @@ describe('parsePurchaseInput', () => {
     ['형식이 다름', '2026/11/03'],
     ['자릿수가 모자람', '2026-1-3'],
     ['날짜가 아님', '어제'],
-  ])('넣을 수 없는 구매일(%s)은 이유를 돌려준다', (_name, date) => {
+  ])('넣을 수 없는 결제일(%s)은 이유를 돌려준다', (_name, date) => {
     expect(message(parsePurchaseInput({ amount: '330,000', date }, TODAY))).toBe(
-      '구매일은 2000년 1월 1일부터 오늘까지 넣을 수 있습니다.',
+      '결제일은 2000년 1월 1일부터 오늘까지 넣을 수 있습니다.',
     );
   });
 
-  it('날짜를 치다 만 값은 빈 날짜로 저장하지 않고 이유를 돌려준다', () => {
+  it('날짜를 치다 만 값은 빈 날짜로 보내지 않고 이유를 돌려준다', () => {
     const result = parsePurchaseInput({ amount: '330,000', date: '', dateUnreadable: true }, TODAY);
     expect(result.ok).toBe(false);
   });
@@ -367,10 +342,11 @@ describe('parsePurchaseInput', () => {
     expect(
       field(parsePurchaseInput({ amount: '330,000', date: '', dateUnreadable: true }, TODAY)),
     ).toBe('date');
-    // 둘 다 맞지 않으면 구매금액이 먼저다.
+    // 둘 다 맞지 않으면 결제금액이 먼저다.
     expect(field(parsePurchaseInput({ amount: '999,999,999', date: '2099-01-01' }, TODAY))).toBe(
       'amount',
     );
+    expect(field(parsePurchaseInput({ amount: '', date: '' }, TODAY))).toBe('amount');
   });
 
   it('윤년의 2월 29일은 있는 날짜다', () => {

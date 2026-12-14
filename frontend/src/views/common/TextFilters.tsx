@@ -12,6 +12,8 @@ interface Props<T extends string> {
   idPrefix: string;
   options: readonly TextFilterOption<T>[];
   value: T;
+  /** 놓이는 자리에 따라 더하는 클래스. */
+  className?: string;
   onChange: (value: T) => void;
 }
 
@@ -25,10 +27,15 @@ export function TextFilters<T extends string>({
   idPrefix,
   options,
   value,
+  className,
   onChange,
 }: Props<T>) {
   return (
-    <div className="text-filters" role="group" aria-label={label}>
+    <div
+      className={className === undefined ? 'text-filters' : `text-filters ${className}`}
+      role="group"
+      aria-label={label}
+    >
       {options.map((option) => {
         const hasCount = option.count !== undefined && option.count !== null;
         return (

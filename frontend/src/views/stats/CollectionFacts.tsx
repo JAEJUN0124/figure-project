@@ -1,9 +1,12 @@
 import { useRef, type ReactNode } from 'react';
+import type { SettingsControl } from '../../controllers/useSettings';
 import type { CollectorResume } from '../../controllers/useStatsScreen';
-import type { Stats } from '../../models/types';
+import { SETTING_LABELS } from '../../models/labels';
+import type { SettingKey, Stats } from '../../models/types';
 import { FetchedTime } from '../common/FetchedTime';
 import { focusIfLostSoon } from '../common/focus';
 import { formatAttention } from '../common/format';
+import { Switch } from '../common/Switch';
 
 interface Props {
   /** 아직 모르면 null. 그동안은 값 자리에 회색 표시를 둔다. */
@@ -11,6 +14,8 @@ interface Props {
   now: number;
   /** 수집 중지를 푸는 동작. */
   resume: CollectorResume;
+  /** 스위치 둘(시작할 때 실행, 변동 알림). 쓸 수 없는 설정의 칸은 그리지 않는다. */
+  settings: SettingsControl;
 }
 
 const TITLE_ID = 'collection-title';
@@ -26,11 +31,14 @@ function Fact({ label, alert, children }: { label: string; alert?: boolean; chil
 
 const pending = <span className="skeleton-bar fact__skeleton" aria-hidden="true" />;
 
+const SETTING_KEYS: readonly SettingKey[] = ['autostart', 'notify'];
+
 /**
  * 수집 구역: 추적 수, 오늘 샵에 보낸 요청 수, 마지막 수집 시각.
  * 수집이 멈췄거나 살펴볼 상품이 있으면 빨간 칸을 더하고, 3일 연속 거절로 중지됐으면 푸는 버튼을 둔다.
+ * Windows용 실행 파일로 띄웠을 때는 자동 실행과 변동 알림의 스위치 칸이 더 놓인다.
  */
-export function CollectionFacts({ collection, now, resume }: Props) {
+export function CollectionFacts({ collection, now, resume, settings }: Props) {
   const titleRef = useRef<HTMLHeadingElement>(null);
   const attention =
     collection === null ? null : formatAttention(collection.stale_count, collection.failed_count);
@@ -81,7 +89,32 @@ export function CollectionFacts({ collection, now, resume }: Props) {
             {attention}
           </Fact>
         )}
+        {SETTING_KEYS.map((key) => {
+          const value = settings.values?.[key];
+          // 아직 모르거나 지금 실행 방식에서 쓸 수 없는 설정(null)의 칸은 그리지 않는다.
+          if (value === undefined || value === null) {
+            return null;
+          }
+          return (
+            <div key={key} className="fact fact--switch">
+              <dt>{SETTING_LABELS[key]}</dt>
+              <dd>
+                <Switch
+                  checked={value}
+                  label={SETTING_LABELS[key]}
+                  hint={SETTING_LABELS[key]}
+                  onChange={(checked) => settings.set(key, checked)}
+                />
+              </dd>
+            </div>
+          );
+        })}
       </dl>
+      {settings.error !== null && (
+        <p className="facts__error" role="alert">
+          {settings.error}
+        </p>
+      )}
       {collection?.halted === true && (
         <div className="resume">
           <button

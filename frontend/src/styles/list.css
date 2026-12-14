@@ -1,5 +1,5 @@
 /*
- * 목록 화면에서만 쓰는 것: 추적·요청 수, 등록 영역, 상품 줄.
+ * 목록 화면에서만 쓰는 것: 추적·요청 수, 등록 영역, 찾기와 정렬, 상품 줄.
  * 상품명, 현재가, 불러오는 중·비어 있음·실패 표시는 다른 화면도 쓰므로 base.css에 있다.
  */
 
@@ -235,6 +235,51 @@
   }
 }
 
+/* --- 상태 고르기 줄: 오른쪽 끝에 찾기 입력칸과 정렬 메뉴 --- */
+
+/* 줄의 배치는 상세 화면의 .detail-controls, .detail-controls__item과 같다. */
+.list-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 24px;
+}
+
+.list-tools__end {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.find {
+  flex: none;
+  width: 200px;
+}
+
+/* 바탕과 모서리는 .purchase__input과 같다. 높이는 같은 줄의 고르기 버튼(44px)에,
+   글자 크기는 옆의 메뉴 버튼(14px)에 맞춰 줄의 높이가 찾기를 두기 전과 같게 한다. */
+.find__input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: var(--hit);
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--fill);
+  font-size: var(--text-sm);
+}
+
+.find__input:focus-visible {
+  outline-offset: 3px;
+}
+
+.find__input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
 /* --- 상품 줄 --- */
 
 .rows {
@@ -262,7 +307,7 @@
   min-width: 0;
 }
 
-/* 수집 시각, 데이터 상태, 최저가를 나란히 적는다. */
+/* 수집 시각, 데이터 상태, 최저가, 수량을 나란히 적는다. */
 .row__sub {
   display: flex;
   flex-wrap: wrap;
@@ -276,6 +321,11 @@
 }
 
 .row__lowest {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 상품명 아래 줄의 수량. 1개일 때는 적지 않는다. */
+.row__quantity {
   font-variant-numeric: tabular-nums;
 }
 
@@ -301,6 +351,17 @@
 
 /* 좁은 화면: 이미지와 이름을 윗줄에, 상태·추적·가격을 아랫줄에 놓는다. */
 @media (max-width: 899.98px) {
+  /* 찾기와 정렬은 상태 고르기 아래의 둘째 줄로 내려가고, 입력칸이 남는 폭을 다 쓴다. */
+  .list-tools__end {
+    flex: 1 1 100%;
+  }
+
+  .find {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+  }
+
   .rows {
     gap: 28px;
   }

@@ -31,6 +31,11 @@ export function EmptyFilter() {
   return <p className="quiet">이 상태의 상품이 없습니다</p>;
 }
 
+/** 찾는 말에 맞는 상품이 없음. */
+export function NothingFound() {
+  return <p className="quiet">찾는 상품이 없습니다</p>;
+}
+
 /** 목록을 불러오지 못함. */
 export function ListLoadFailed({ onRetry }: { onRetry: () => void }) {
   return (

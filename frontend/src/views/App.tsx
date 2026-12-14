@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { RemovedItem } from '../controllers/useListScreen';
 import { useRoute } from '../controllers/useRoute';
 import { documentTitle, SCREEN_LABELS } from '../models/labels';
 import { toggleScreen, type Screen } from '../models/route';
@@ -42,6 +43,23 @@ export function App() {
   );
   const goScreen = useCallback((target: Screen) => go({ screen: target }), [go]);
 
+  // 상세 화면에서 상품을 지우면 목록으로 가고, 목록에서 그 줄을 뺀다.
+  // 지운 상품의 주소는 뒤로 가기에 남기지 않는다. 돌아가도 없는 상품이다.
+  const [removed, setRemoved] = useState<RemovedItem | null>(null);
+  const handleDeleted = useCallback(
+    (item: { id: number; name: string }) => {
+      // 눌렀던 상품명 링크는 줄과 함께 사라진다. 초점을 그리로 돌려놓지 않는다.
+      origin.current = null;
+      setRemoved((previous) => ({ ...item, seq: (previous?.seq ?? 0) + 1 }));
+      go({ screen: 'list' }, { replace: true });
+    },
+    [go],
+  );
+
+  // 백업에서 되돌리면 상품이 통째로 바뀐다. 목록이 처음부터 다시 읽게 한다.
+  const [listReloadKey, setListReloadKey] = useState(0);
+  const handleRestored = useCallback(() => setListReloadKey((key) => key + 1), []);
+
   useEffect(() => {
     // 상세 화면의 제목은 상품명을 아는 상세 화면이 정한다.
     if (screen !== 'detail') {
@@ -70,16 +88,30 @@ export function App() {
         그대로다. 값은 돌아올 때마다 조용히 다시 읽는다. 숨긴 화면의 알림은 읽히지 않는다.
       */}
       <div hidden={screen !== 'list'}>
-        <ListPage shown={screen === 'list'} onOpenItem={openFromList} />
+        <ListPage
+          shown={screen === 'list'}
+          removed={removed}
+          reloadKey={listReloadKey}
+          onOpenItem={openFromList}
+        />
       </div>
       {statsOpened && (
         <div hidden={screen !== 'stats'}>
-          <StatsPage shown={screen === 'stats'} onOpenItem={openFromStats} />
+          <StatsPage
+            shown={screen === 'stats'}
+            onOpenItem={openFromStats}
+            onRestored={handleRestored}
+          />
         </div>
       )}
       {/* 상세는 열 때마다 새로 읽는다. */}
       {place.screen === 'detail' && (
-        <DetailPage key={place.itemId} itemId={place.itemId} moved={moved} />
+        <DetailPage
+          key={place.itemId}
+          itemId={place.itemId}
+          moved={moved}
+          onDeleted={handleDeleted}
+        />
       )}
     </>
   );

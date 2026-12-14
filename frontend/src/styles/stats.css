@@ -1,4 +1,4 @@
-/* 통계 화면: 상단 띠의 살 것과 산 것, 본문의 가격 변동, 월별 지출, 수집. */
+/* 통계 화면: 상단 띠의 살 것과 산 것, 본문의 가격 변동, 월별 지출, 수집, 백업. */
 
 /* --- 상단 띠의 큰 숫자: 살 것과 산 것의 합계, 그 아래의 내역 --- */
 
@@ -130,12 +130,12 @@
   outline: none;
 }
 
-.stats-section__note {
-  color: var(--muted);
-  font-size: var(--text-xs);
+/* 가격 변동의 비교 기준 고르기. 누르는 자리(44px)가 제목 줄의 높이를 늘리지 않게 위아래로 겹친다. */
+.stats-section__basis {
+  margin: -10px 0;
 }
 
-/* --- 가격 변동: 등록 때와 가격이 달라졌거나 품절인 상품의 줄 --- */
+/* --- 가격 변동: 고른 기준에서 가격이 달라졌거나 품절·재입고인 상품의 줄 --- */
 
 .change-rows {
   display: flex;
@@ -193,8 +193,9 @@
   font-size: var(--text-xs);
 }
 
-/* 넓은 화면에서는 품절을 가격 앞에 적는다. 이쪽은 좁은 화면에서만 보인다. */
-.change-row__soldout {
+/* 넓은 화면에서는 품절과 재입고를 가격 앞에 적는다. 이쪽은 좁은 화면에서만 보인다. */
+.change-row__soldout,
+.change-row__restock {
   display: none;
 }
 
@@ -357,6 +358,17 @@
   margin: 8px 0;
 }
 
+/* 스위치가 달린 칸. 누르는 자리(44px)가 값 줄의 높이(30px)를 늘리지 않게 위아래로 겹친다. */
+.fact--switch .switch {
+  margin: -7px 0;
+}
+
+/* 스위치를 바꾸지 못한 이유. 칸들 아래에 놓인다. */
+.facts__error {
+  color: var(--red);
+  font-size: var(--text-xs);
+}
+
 /* 수집 중지를 푸는 버튼과 그 아래의 실패 이유. */
 .resume {
   display: flex;
@@ -366,6 +378,32 @@
 }
 
 .resume__error {
+  color: var(--red);
+  font-size: var(--text-xs);
+}
+
+/* --- 백업: 백업 받기와 되돌리기. 배치는 .resume, 오류 글자는 .resume__error와 같다 --- */
+
+.backup {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.backup__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+}
+
+/* 되돌리기 전에 보여 주는 백업 파일의 내용 한 줄. */
+.backup__file {
+  font-variant-numeric: tabular-nums;
+}
+
+.backup__error {
   color: var(--red);
   font-size: var(--text-xs);
 }
@@ -534,6 +572,12 @@
     font-weight: 700;
   }
 
+  .change-row__restock {
+    display: inline;
+    color: var(--green);
+    font-weight: 700;
+  }
+
   .change-row .price {
     color: var(--muted);
     font-size: var(--text-xs);
@@ -544,8 +588,14 @@
     margin-left: 0;
   }
 
-  .change-row .price__soldout {
+  .change-row .price__soldout,
+  .change-row .price__restock {
     display: none;
+  }
+
+  /* 거르기 다섯 칸이 한 줄에 들어가게 사이를 줄인다. */
+  .stats-section--changes > .text-filters {
+    column-gap: 20px;
   }
 
   .stats-section__title {
@@ -579,5 +629,14 @@
 
   .fact__skeleton {
     margin: 4px 0;
+  }
+
+  /* 스위치 칸은 이름과 스위치가 한 줄의 양끝. */
+  .fact--switch {
+    align-items: center;
+  }
+
+  .fact--switch .switch {
+    margin: -10px 0;
   }
 }

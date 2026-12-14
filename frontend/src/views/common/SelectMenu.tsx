@@ -25,6 +25,11 @@ interface Props<T extends string> {
   /** 이 메뉴가 다루는 대상(상품명)을 담은 요소의 id. */
   describedBy?: string;
   className?: string;
+  /**
+   * 메뉴를 버튼의 어느 끝에 맞춰 펼지. 줄의 오른쪽 끝에 놓인 버튼은 `end`로 두어 메뉴가 본문 폭을
+   * 넘지 않게 한다. 주지 않으면 왼쪽 끝에 맞추고, 화면 오른쪽을 넘을 때만 오른쪽 끝에 맞춘다.
+   */
+  align?: 'end';
   onChange: (value: T) => void;
 }
 
@@ -38,6 +43,7 @@ export function SelectMenu<T extends string>({
   value,
   describedBy,
   className,
+  align,
   onChange,
 }: Props<T>) {
   const [open, setOpen] = useState(false);
@@ -173,7 +179,7 @@ export function SelectMenu<T extends string>({
           ref={listRef}
           id={listId}
           className={`menu__list${placement.up ? ' menu__list--up' : ''}${
-            placement.end ? ' menu__list--end' : ''
+            placement.end || align === 'end' ? ' menu__list--end' : ''
           }`}
           role="listbox"
           tabIndex={-1}

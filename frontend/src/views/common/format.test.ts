@@ -3,6 +3,8 @@ import {
   describeChange,
   formatAmount,
   formatAttention,
+  formatBackupSummary,
+  formatDottedDate,
   formatExactTime,
   formatLongDate,
   formatMonthDay,
@@ -154,5 +156,49 @@ describe('formatSpendingSummary', () => {
 
   it('금액이 있는 달이 없으면 제목만 적는다. 0원으로 적은 구매가 있을 수 있어 없다고 하지 않는다', () => {
     expect(formatSpendingSummary(2025, new Array<number>(12).fill(0))).toBe('2025년 월별 구매금액');
+  });
+});
+
+describe('formatDottedDate', () => {
+  it('날짜의 줄표를 점으로 바꾼다', () => {
+    expect(formatDottedDate('2026-10-02')).toBe('2026.10.02');
+    expect(formatDottedDate('2000-01-01')).toBe('2000.01.01');
+  });
+
+  it('날짜 형식이 아니면 받은 글자 그대로 적는다', () => {
+    expect(formatDottedDate('2026/10/02')).toBe('2026/10/02');
+    expect(formatDottedDate('2026-10-02T04:00:00Z')).toBe('2026-10-02T04:00:00Z');
+    expect(formatDottedDate('')).toBe('');
+  });
+});
+
+describe('formatBackupSummary', () => {
+  it('받은 날과 들어 있는 것의 수를 한 줄로 적는다', () => {
+    // PC의 현지 시각으로 12월 10일 낮에 받은 백업.
+    const exported = new Date(2026, 11, 10, 18, 0).toISOString();
+    expect(
+      formatBackupSummary({ exported_at: exported, items: 12, prices: 340, purchases: 9 }),
+    ).toBe('2026.12.10 백업 · 상품 12 · 가격 기록 340 · 결제 9');
+  });
+
+  it('날짜는 PC의 현지 날짜다', () => {
+    // 현지 시각으로 1월 5일 0시 30분. UTC로는 시간대에 따라 앞뒤 날일 수 있다.
+    const exported = new Date(2026, 0, 5, 0, 30).toISOString();
+    expect(formatBackupSummary({ exported_at: exported, items: 0, prices: 0, purchases: 0 })).toBe(
+      '2026.01.05 백업 · 상품 0 · 가격 기록 0 · 결제 0',
+    );
+  });
+
+  it('큰 수는 천 단위로 끊는다', () => {
+    const exported = new Date(2026, 11, 10, 18, 0).toISOString();
+    expect(
+      formatBackupSummary({ exported_at: exported, items: 2000, prices: 123456, purchases: 1500 }),
+    ).toBe('2026.12.10 백업 · 상품 2,000 · 가격 기록 123,456 · 결제 1,500');
+  });
+
+  it('받은 시각을 읽을 수 없으면 날짜 없이 적는다', () => {
+    expect(formatBackupSummary({ exported_at: '', items: 1, prices: 2, purchases: 3 })).toBe(
+      '백업 · 상품 1 · 가격 기록 2 · 결제 3',
+    );
   });
 });

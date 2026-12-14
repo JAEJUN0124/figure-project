@@ -6,9 +6,20 @@ import { useNotice, type Notice } from './useNotice';
 import { useNow } from './useNow';
 import { useRegistration, type Registration } from './useRegistration';
 
+/** 상세 화면에서 지운 상품. 같은 상품 번호가 다시 와도 새 일로 알 수 있게 순번을 함께 둔다. */
+export interface RemovedItem {
+  id: number;
+  name: string;
+  seq: number;
+}
+
 interface Options {
   /** 목록이 지금 보이는 화면인지. 다른 화면을 보는 동안에도 목록은 남아 있다. */
   shown: boolean;
+  /** 상세 화면에서 방금 지운 상품. 그 줄을 목록에서 뺀다. 없으면 null. */
+  removed: RemovedItem | null;
+  /** 바뀔 때마다 목록을 처음부터 다시 읽는다. 백업에서 되돌리면 상품이 통째로 바뀐다. */
+  reloadKey: number;
 }
 
 export interface ListScreen {
@@ -25,12 +36,12 @@ export interface ListScreen {
 }
 
 /** 목록 화면의 컨트롤러. 화면(뷰)은 이 훅이 주는 값과 동작만 쓴다. */
-export function useListScreen({ shown }: Options): ListScreen {
+export function useListScreen({ shown, removed, reloadKey }: Options): ListScreen {
   const { notice, announce, clear: clearNotice } = useNotice();
   const { collector, refresh: refreshCollector } = useCollectorStatus();
 
   const list = useItemList({ announce });
-  const { addItem, reload: reloadList, refresh: refreshList } = list;
+  const { addItem, removeItem, reload: reloadList, refresh: refreshList } = list;
 
   const handleRegistered = useCallback(
     (item: Item) => {
@@ -51,6 +62,23 @@ export function useListScreen({ shown }: Options): ListScreen {
     reloadList();
     refreshCollector();
   }, [reloadList, refreshCollector]);
+
+  // 상세 화면에서 지운 상품의 줄을 뺀다. 아래의 조용한 읽기보다 먼저 해서, 그 읽기가 뺀 뒤의 것이 되게 한다.
+  useEffect(() => {
+    if (removed !== null) {
+      removeItem(removed.id);
+      announce(`상품을 삭제했습니다: ${removed.name}`);
+    }
+  }, [removed, removeItem, announce]);
+
+  // 백업에서 되돌렸으면 상품 번호까지 모두 바뀐다. 보이던 줄을 두지 않고 처음부터 다시 읽는다.
+  const loadedKey = useRef(reloadKey);
+  useEffect(() => {
+    if (loadedKey.current !== reloadKey) {
+      loadedKey.current = reloadKey;
+      reload();
+    }
+  }, [reloadKey, reload]);
 
   // 다른 화면에서 돌아왔을 때와 창으로 돌아왔을 때 조용히 다시 읽는다. 상세 화면에서 바꾼 값,
   // 통계 화면에서 푼 수집 중지, 하루 1회 수집으로 바뀐 가격이 이때 들어온다.

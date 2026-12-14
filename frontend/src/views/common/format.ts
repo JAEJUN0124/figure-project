@@ -1,5 +1,7 @@
 // 화면 표시용 문자열을 만드는 순수 함수.
 
+import type { BackupSummary } from '../../models/types';
+
 const priceFormat = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 0 });
 
 const exactTimeFormat = new Intl.DateTimeFormat('ko-KR', {
@@ -103,8 +105,32 @@ export function formatRelativeTime(iso: string, now: number): string | null {
   if (days < 30) {
     return `${days}일 전`;
   }
+  return dottedLocalDate(time);
+}
+
+/** 그 시각의 날짜(PC의 현지 날짜)를 `2026.10.01`처럼 적는다. */
+function dottedLocalDate(time: number): string {
   const date = new Date(time);
   return `${date.getFullYear()}.${pad(date.getMonth() + 1)}.${pad(date.getDate())}`;
+}
+
+/** 결제 기록의 낸 날: `2026-10-02` → `2026.10.02`. 그 형식이 아니면 받은 글자 그대로 적는다. */
+export function formatDottedDate(date: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) ? date.replaceAll('-', '.') : date;
+}
+
+/**
+ * 되돌리기 전에 보여 주는 백업 파일의 내용: `2026.12.10 백업 · 상품 12 · 가격 기록 340 · 결제 9`.
+ * 날짜는 백업을 받은 시각의 PC 현지 날짜다. 시각을 읽을 수 없으면 날짜 없이 `백업`으로 시작한다.
+ */
+export function formatBackupSummary(summary: BackupSummary): string {
+  const time = parseTime(summary.exported_at);
+  return [
+    time === null ? '백업' : `${dottedLocalDate(time)} 백업`,
+    `상품 ${formatAmount(summary.items)}`,
+    `가격 기록 ${formatAmount(summary.prices)}`,
+    `결제 ${formatAmount(summary.purchases)}`,
+  ].join(' · ');
 }
 
 /** 마우스를 올렸을 때 보여 줄 정확한 시각(PC의 현지 시각). 읽을 수 없는 값이면 null. */
@@ -125,7 +151,7 @@ export function formatLongDate(year: number, month: number, day: number): string
 
 /**
  * 월별 지출 그래프를 글로 옮긴 것: `2026년 월별 구매금액. 3월 189,000원, 6월 248,000원`.
- * 구매금액이 있는 달만 1월부터 차례로 적는다. `months`는 1월부터 12월까지의 구매금액이다.
+ * 낸 돈이 있는 달만 1월부터 차례로 적는다. `months`는 1월부터 12월까지 낸 돈이다.
  * 금액이 있는 달이 없으면 제목만 적는다. 그런 해는 그래프를 그리지 않으므로 화면에서는 쓰이지 않는다.
  */
 export function formatSpendingSummary(year: number, months: readonly number[]): string {

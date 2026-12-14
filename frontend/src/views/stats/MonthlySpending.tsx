@@ -64,7 +64,7 @@ function BarChart({ entry, width }: { entry: YearSpending; width: number }) {
   );
 }
 
-/** 좁은 화면에서 쓴다. 구매가 있는 달마다 한 줄: 달, 얇은 가로 막대, 금액. 최근 달이 위에 온다. */
+/** 좁은 화면에서 쓴다. 결제가 있는 달마다 한 줄: 달, 얇은 가로 막대, 금액. 최근 달이 위에 온다. */
 function MonthRows({ entry }: { entry: YearSpending }) {
   return (
     <ul className="month-rows" role="list" aria-label={`${entry.year}년 월별 구매금액`}>
@@ -100,7 +100,7 @@ function MonthRows({ entry }: { entry: YearSpending }) {
 }
 
 /**
- * 월별 지출 구역 (docs/screens.md 4.2): 연도 고르기, 그 해의 구매금액과 개수, 월별 막대.
+ * 월별 지출 구역 (docs/screens.md 4.2): 연도 고르기, 그 해에 낸 돈과 결제 건수, 월별 막대.
  * 열두 달의 세로 막대와 달마다 한 줄씩 적은 것을 함께 만들어 두고, 화면 너비에 따라
  * 스타일이 한쪽만 보여 준다 (600px보다 좁으면 한 줄씩).
  */
@@ -151,13 +151,13 @@ export function MonthlySpending({ spending, loading }: Props) {
           </div>
           <p className="spending__total">
             <span className="spending__total-amount">{formatAmount(selected.amount)}</span>원 ·{' '}
-            {formatAmount(selected.count)}개
+            {formatAmount(selected.count)}건
           </p>
         </div>
       ) : (
         title
       )}
-      {/* 0원으로 적은 구매뿐인 해는 위의 합계(`0원 · 1개`)만 보여 준다. 빈 가로선과 빈 목록은 그리지 않는다. */}
+      {/* 0원으로 적은 결제뿐인 해는 위의 합계(`0원 · 1건`)만 보여 준다. 빈 가로선과 빈 목록은 그리지 않는다. */}
       <div ref={ref} className="spending__chart" hidden={content === null}>
         {content}
       </div>

@@ -10,6 +10,8 @@ import { Thumbnail } from '../common/Thumbnail';
 
 interface Props {
   item: Item;
+  /** 결제 기록이 하나라도 있는지. 있으면 낸 돈의 합을 적는다. */
+  hasPurchases: boolean;
   /** 상품명 요소의 id. 본문의 상태 메뉴가 대상을 가리킬 때 쓴다. */
   nameId: string;
   /** 상품명 제목. 다른 화면에서 옮겨 왔을 때 초점을 여기로 옮긴다. */
@@ -46,10 +48,11 @@ function CurrentPrice({ item }: { item: Item }) {
 
 /**
  * 상세 화면의 상단 띠: 상품 이미지, 상품명과 이름 수정·샵 링크, 현재가와 등록 때 대비 변동,
- * 그 아래에 등록 때의 가격, 최저가, 마지막 수집 시각. 보유 상품은 적어 둔 구매금액도 보여 준다.
+ * 그 아래에 등록 때의 가격, 최저가, 낸 돈의 합(`결제 130,000`), 수량(`2개`), 마지막 수집 시각.
  */
 export function DetailBand({
   item,
+  hasPurchases,
   nameId,
   nameRef,
   now,
@@ -59,8 +62,9 @@ export function DetailBand({
   onDismissError,
 }: Props) {
   const dataAlert = DATA_STATUS_LABELS[item.data_status];
-  // 구매 기록은 상태가 보유일 때만 적고 고칠 수 있다. 다른 상태로 옮긴 상품의 기록은 보여 주지 않는다.
-  const purchasePrice = item.status === 'owned' ? item.purchase_price : null;
+  // 결제 기록은 상태가 예약이나 보유일 때만 보이고 고칠 수 있다. 위시리스트로 옮긴 상품의 기록은
+  // 남아 있어도 화면에서 가리므로 낸 돈도 적지 않는다.
+  const paidAmount = hasPurchases && item.status !== 'wishlist' ? item.paid_amount : null;
 
   return (
     <section
@@ -105,10 +109,17 @@ export function DetailBand({
               <dd>{formatAmount(item.lowest_price)}</dd>
             </div>
           )}
-          {purchasePrice !== null && (
+          {paidAmount !== null && (
             <div className="detail__fact">
-              <dt>구매</dt>
-              <dd>{formatAmount(purchasePrice)}</dd>
+              <dt>결제</dt>
+              <dd>{formatAmount(paidAmount)}</dd>
+            </div>
+          )}
+          {/* 1개일 때는 적지 않는다. 이름표는 화면 읽기 프로그램에만 읽힌다. */}
+          {item.quantity >= 2 && (
+            <div className="detail__fact">
+              <dt className="visually-hidden">수량</dt>
+              <dd>{item.quantity}개</dd>
             </div>
           )}
           <div className="detail__fact">

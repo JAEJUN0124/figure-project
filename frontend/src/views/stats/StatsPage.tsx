@@ -1,6 +1,7 @@
 import { useStatsScreen } from '../../controllers/useStatsScreen';
 import { LiveNotice } from '../common/LiveNotice';
 import { PageShell } from '../common/PageShell';
+import { BackupSection } from './BackupSection';
 import { CollectionFacts } from './CollectionFacts';
 import { MonthlySpending } from './MonthlySpending';
 import { OwnedTotal } from './OwnedTotal';
@@ -12,14 +13,17 @@ interface Props {
   shown: boolean;
   /** 가격 변동 구역의 상품명을 눌렀을 때 상세 화면으로 옮긴다. */
   onOpenItem: (itemId: number, link: HTMLElement) => void;
+  /** 백업에서 되돌려 기록이 통째로 바뀌었을 때 알린다. */
+  onRestored: () => void;
 }
 
 /**
  * 통계 화면 (docs/screens.md 4장): 등록한 상품을 합쳐서 보여 준다.
- * 상단 띠에 살 것과 산 것의 합계를 나란히 두고, 본문에 가격 변동, 월별 지출, 수집 현황을 둔다.
+ * 상단 띠에 살 것과 산 것의 합계를 나란히 두고, 본문에 가격 변동, 월별 지출, 수집 현황과 설정, 백업을 둔다.
  */
-export function StatsPage({ shown, onOpenItem }: Props) {
-  const { load, changes, spending, resume, notice, now, reload } = useStatsScreen({ shown });
+export function StatsPage({ shown, onOpenItem, onRestored }: Props) {
+  const { load, changes, spending, resume, settings, backup, notice, now, reload } =
+    useStatsScreen({ shown, onRestored });
   const stats = load.phase === 'ready' ? load.stats : null;
   const loading = load.phase === 'loading';
 
@@ -45,7 +49,13 @@ export function StatsPage({ shown, onOpenItem }: Props) {
         <div className="stats-sections">
           <PriceChanges changes={changes} loading={loading} now={now} onOpenItem={onOpenItem} />
           <MonthlySpending spending={spending} loading={loading} />
-          <CollectionFacts collection={stats?.collection ?? null} now={now} resume={resume} />
+          <CollectionFacts
+            collection={stats?.collection ?? null}
+            now={now}
+            resume={resume}
+            settings={settings}
+          />
+          <BackupSection backup={backup} />
         </div>
       )}
       {loading && (
