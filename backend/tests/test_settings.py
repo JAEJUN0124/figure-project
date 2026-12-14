@@ -45,11 +45,15 @@ class FakeAutostart:
     def __init__(self, on: bool = False) -> None:
         self.on = on
         self.changes: list[bool] = []
+        # 정책이나 다른 프로그램이 등록을 막았을 때 Windows가 내는 오류.
+        self.error: OSError | None = None
 
     def enabled(self) -> bool:
         return self.on
 
     def set(self, enabled: bool) -> None:
+        if self.error is not None:
+            raise self.error
         self.changes.append(enabled)
         self.on = enabled
 
@@ -208,6 +212,42 @@ def test_both_settings_change_in_one_request(desktop: TestClient, autostart: Fak
     assert response.status_code == 200
     assert response.json() == {"autostart": True, "notify": False}
     assert autostart.changes == [True]
+
+
+@pytest.mark.parametrize("turn_on", [True, False])
+@pytest.mark.parametrize(
+    "failure",
+    [PermissionError(5, "액세스가 거부되었습니다"), OSError(1450, "시스템 리소스가 부족합니다")],
+    ids=["denied", "other"],
+)
+def test_autostart_that_windows_will_not_register_is_not_available(
+    desktop: TestClient, autostart: FakeAutostart, caplog, turn_on: bool, failure: OSError
+) -> None:
+    autostart.on = not turn_on
+    autostart.error = failure
+
+    response = patch(desktop, {"autostart": turn_on})
+
+    # 서버 안의 오류가 아니라, 지금은 쓸 수 없는 설정으로 답한다.
+    assert response.status_code == 409
+    assert response.json() == NOT_AVAILABLE
+    assert autostart.changes == []
+    assert desktop.get("/api/settings").json() == {"autostart": not turn_on, "notify": True}
+    assert "처리하지 못한 오류" not in caplog.text
+
+
+def test_notices_stay_as_they_were_when_autostart_cannot_be_registered(
+    desktop: TestClient, settings: Settings, autostart: FakeAutostart
+) -> None:
+    autostart.error = PermissionError(5, "액세스가 거부되었습니다")
+
+    response = patch(desktop, {"autostart": True, "notify": False})
+
+    assert response.status_code == 409
+    assert response.json() == NOT_AVAILABLE
+    # 함께 보낸 알림 설정도 바뀌지 않는다.
+    assert stored_notify(settings) is None
+    assert desktop.get("/api/settings").json() == {"autostart": False, "notify": True}
 
 
 def test_notice_setting_survives_a_restart(settings: Settings, notices: Notices) -> None:

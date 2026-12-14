@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 
 from sqlalchemy import delete, insert, select
 from sqlalchemy.orm import Session, sessionmaker
@@ -346,7 +346,8 @@ def _purchase(entry: object, *, today: date) -> tuple[int, date]:
         paid_on = date.fromisoformat(value)
     except ValueError:
         raise InvalidBackup("낸 날") from None
-    if not PURCHASE_DATE_MIN <= paid_on <= today:
+    # 시간대가 앞선 PC에서 오늘 적은 결제는 이 PC의 내일일 수 있다. 하루의 여유를 둔다.
+    if not PURCHASE_DATE_MIN <= paid_on <= today + timedelta(days=1):
         raise InvalidBackup("낸 날 범위")
     return _int(entry["amount"], 0, PURCHASE_PRICE_MAX, "낸 돈"), paid_on
 

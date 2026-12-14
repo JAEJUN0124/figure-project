@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import ctypes
+import importlib.util
+import io
 import logging
 import os
 import re
@@ -22,6 +24,7 @@ from types import SimpleNamespace
 import pytest
 
 from figurevault import __main__ as entry
+from figurevault import __version__
 from figurevault.config import LOG_FILE_MAX_BYTES, Settings
 from figurevault.desktop import autostart as autostart_module
 from figurevault.desktop import dialogs as dialogs_module
@@ -44,7 +47,8 @@ EXE = r"C:\Program Files\FigureVault\FigureVault.exe"
 COMMAND = '"C:\\Program Files\\FigureVault\\FigureVault.exe" --background'
 URL = "http://127.0.0.1:47800/"
 
-windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows의 알림 영역이 필요함")
+# 아래의 막아 두기가 바꿔 끼우기 전의 진짜 함수.
+SHOW_ERROR = dialogs_module.show_error
 
 
 @pytest.fixture(autouse=True)
@@ -57,6 +61,7 @@ def nothing_real(monkeypatch) -> None:
     monkeypatch.setattr(entry.uvicorn.Server, "run", refuse)
     monkeypatch.setattr(entry.webbrowser, "open", refuse)
     monkeypatch.setattr(entry, "show_error", refuse)
+    monkeypatch.setattr(dialogs_module, "show_error", refuse)
 
 
 # --- 자동 실행 ---
@@ -374,6 +379,20 @@ def test_clip_counts_the_way_windows_does() -> None:
 
 # --- 트레이 아이콘 ---
 
+# 실제 아이콘을 올리고 실제 알림을 띄우는 테스트에 붙인다. 테스트를 통째로 돌릴 때마다 사용자
+# 화면에 뜨지 않게, 따로 켰을 때만 돈다.
+real_tray = pytest.mark.skipif(
+    sys.platform != "win32" or os.environ.get("FIGUREVAULT_TEST_TRAY") != "1",
+    reason=(
+        "실제 아이콘과 알림이 사용자 화면에 뜬다. "
+        "Windows에서 환경 변수 FIGUREVAULT_TEST_TRAY=1을 주었을 때만 돈다"
+    ),
+)
+
+WM_CLOSE = 0x0010
+WM_ENDSESSION = 0x0016
+WM_COMMAND = 0x0111
+
 
 class Clicks:
     """아이콘이 불러 준 것. 아이콘 스레드에서 불리므로 Event로 기다린다."""
@@ -381,6 +400,12 @@ class Clicks:
     def __init__(self) -> None:
         self.opened = threading.Event()
         self.quit = threading.Event()
+        # 끄라고 알려 온 횟수.
+        self.quits = 0
+
+    def on_quit(self) -> None:
+        self.quits += 1
+        self.quit.set()
 
 
 def wait_until(condition: Callable[[], bool], seconds: float = 3.0) -> bool:
@@ -442,13 +467,10 @@ def post(message: int, wparam: int, lparam: int = 0) -> None:
     assert windows_api().PostMessageW(window, message, wparam, lparam)
 
 
-WM_COMMAND = 0x0111
-
-
 @pytest.fixture
 def tray_icon() -> Iterator[tuple[TrayIcon, Clicks]]:
     clicks = Clicks()
-    icon = TrayIcon(on_open=clicks.opened.set, on_quit=clicks.quit.set)
+    icon = TrayIcon(on_open=clicks.opened.set, on_quit=clicks.on_quit)
     try:
         yield icon, clicks
     finally:
@@ -466,7 +488,8 @@ def raise_icon(icon: TrayIcon) -> None:
 
 
 def test_tray_that_was_never_started_does_nothing() -> None:
-    icon = TrayIcon(on_open=lambda: None, on_quit=lambda: None)
+    clicks = Clicks()
+    icon = TrayIcon(on_open=clicks.opened.set, on_quit=clicks.on_quit)
 
     assert icon.shown is False
     # 아이콘이 없으면 알림은 조용히 버려지고, 내릴 것도 없다.
@@ -475,6 +498,7 @@ def test_tray_that_was_never_started_does_nothing() -> None:
     icon.stop()
 
     assert tray_threads() == []
+    assert clicks.quits == 0
 
 
 @pytest.mark.parametrize("platform", ["linux", "darwin"])
@@ -494,7 +518,7 @@ def test_tray_is_made_but_not_shown_until_started(monkeypatch) -> None:
     assert tray_threads() == []
 
 
-@windows_only
+@real_tray
 def test_tray_start_tells_whether_the_icon_came_up(tray_icon: tuple[TrayIcon, Clicks]) -> None:
     icon, clicks = tray_icon
 
@@ -509,11 +533,11 @@ def test_tray_start_tells_whether_the_icon_came_up(tray_icon: tuple[TrayIcon, Cl
     if shown:
         assert own_tray_window() is not None
     assert not clicks.opened.is_set()
-    assert not clicks.quit.is_set()
+    assert clicks.quits == 0
 
 
-@windows_only
-def test_quit_from_the_menu_calls_back_and_takes_the_icon_down(
+@real_tray
+def test_quit_from_the_menu_calls_back_once_and_takes_the_icon_down(
     tray_icon: tuple[TrayIcon, Clicks],
 ) -> None:
     icon, clicks = tray_icon
@@ -528,9 +552,11 @@ def test_quit_from_the_menu_calls_back_and_takes_the_icon_down(
     assert not clicks.opened.is_set()
     # 이미 내려간 뒤에 내려도 된다.
     icon.stop()
+    # 창이 닫히면서, 또 그 뒤에 내리면서 한 번 더 알리지 않는다.
+    assert clicks.quits == 1
 
 
-@windows_only
+@real_tray
 def test_open_from_the_menu_calls_back_and_keeps_the_icon(
     tray_icon: tuple[TrayIcon, Clicks],
 ) -> None:
@@ -540,12 +566,12 @@ def test_open_from_the_menu_calls_back_and_keeps_the_icon(
     post(WM_COMMAND, ID_OPEN)
 
     assert clicks.opened.wait(3.0)
-    assert not clicks.quit.is_set()
+    assert clicks.quits == 0
     assert icon.shown is True
     assert len(tray_threads()) == 1
 
 
-@windows_only
+@real_tray
 def test_click_on_the_icon_opens_the_screen(tray_icon: tuple[TrayIcon, Clicks]) -> None:
     icon, clicks = tray_icon
     raise_icon(icon)
@@ -554,11 +580,13 @@ def test_click_on_the_icon_opens_the_screen(tray_icon: tuple[TrayIcon, Clicks]) 
     post(tray_module._WM_TRAY, 0, tray_module._WM_LBUTTONUP)
 
     assert clicks.opened.wait(3.0)
-    assert not clicks.quit.is_set()
+    assert clicks.quits == 0
 
 
-@windows_only
-def test_stopping_the_tray_twice_is_fine(tray_icon: tuple[TrayIcon, Clicks]) -> None:
+@real_tray
+def test_taking_the_tray_down_does_not_ask_the_program_to_quit(
+    tray_icon: tuple[TrayIcon, Clicks],
+) -> None:
     icon, clicks = tray_icon
     raise_icon(icon)
 
@@ -568,14 +596,66 @@ def test_stopping_the_tray_twice_is_fine(tray_icon: tuple[TrayIcon, Clicks]) -> 
     assert icon.shown is False
     assert own_tray_window() is None
 
+    # 두 번 내려도 된다.
     icon.stop()
-    # 내리는 것은 `종료`를 고른 것이 아니다.
-    assert not clicks.quit.is_set()
+    # 프로그램이 스스로 내린 것이다. `종료`를 고른 것으로 치지 않는다.
+    assert clicks.quits == 0
 
 
-@windows_only
+@real_tray
+def test_window_closed_from_outside_asks_the_program_to_quit_once(
+    tray_icon: tuple[TrayIcon, Clicks],
+) -> None:
+    icon, clicks = tray_icon
+    raise_icon(icon)
+
+    # 다른 프로그램이 닫으라고 보낸 경우. 아이콘만 사라지고 서버가 남으면 끌 수단이 없다.
+    post(WM_CLOSE, 0)
+
+    assert clicks.quit.wait(3.0)
+    assert wait_until(lambda: not tray_threads())
+    assert icon.shown is False
+    assert own_tray_window() is None
+    icon.stop()
+    assert clicks.quits == 1
+
+
+@real_tray
+def test_end_of_the_session_asks_the_program_to_quit_once(
+    tray_icon: tuple[TrayIcon, Clicks],
+) -> None:
+    icon, clicks = tray_icon
+    raise_icon(icon)
+
+    # 로그오프하거나 PC를 끌 때 오는 메시지. wParam이 1이면 정말 끝난다는 뜻이다.
+    post(WM_ENDSESSION, 1)
+
+    assert clicks.quit.wait(3.0)
+    # 그 뒤에 창이 닫혀도 다시 알리지 않는다.
+    post(WM_CLOSE, 0)
+    assert wait_until(lambda: not tray_threads())
+    assert clicks.quits == 1
+
+
+@real_tray
+def test_session_that_does_not_end_after_all_changes_nothing(
+    tray_icon: tuple[TrayIcon, Clicks],
+) -> None:
+    icon, clicks = tray_icon
+    raise_icon(icon)
+
+    # 끝내려다 만 경우(wParam 0). 뒤따라 부친 `열기`가 처리됐으면 이것도 처리된 뒤다.
+    post(WM_ENDSESSION, 0)
+    post(WM_COMMAND, ID_OPEN)
+
+    assert clicks.opened.wait(3.0)
+    assert clicks.quits == 0
+    assert icon.shown is True
+
+
+@real_tray
 def test_notice_is_shown_without_an_error(tray_icon: tuple[TrayIcon, Clicks], caplog) -> None:
-    icon, _ = tray_icon
+    icon, clicks = tray_icon
     raise_icon(icon)
 
     # 실제 알림이 화면에 뜬다. 이 파일에서 알림을 띄우는 곳은 여기 한 군데뿐이다.
@@ -585,6 +665,7 @@ def test_notice_is_shown_without_an_error(tray_icon: tuple[TrayIcon, Clicks], ca
 
     assert wait_until(lambda: not tray_threads())
     assert "알림 영역 아이콘" not in caplog.text
+    assert clicks.quits == 0
     # 내려간 뒤의 알림은 조용히 버려진다.
     icon.notify("FigureVault 테스트", "이 알림은 뜨지 않습니다")
 
@@ -596,7 +677,7 @@ def test_error_window_is_only_for_windows(monkeypatch) -> None:
     monkeypatch.setattr(dialogs_module, "sys", SimpleNamespace(platform="linux"))
 
     # 다른 OS에서는 아무 일도 하지 않는다. Windows의 기능을 부르지도 않는다.
-    assert dialogs_module.show_error("시작할 수 없습니다") is None
+    assert SHOW_ERROR("시작할 수 없습니다") is None
 
 
 # --- 기록 파일 ---
@@ -617,6 +698,8 @@ def tool_loggers() -> Iterator[None]:
     saved = [(logger, list(logger.handlers), logger.level, logger.propagate) for logger in loggers]
     for logger in loggers:
         logger.handlers.clear()
+        # 앞선 테스트가 끊어 두었더라도 이 테스트의 기록은 caplog에 닿게 한다.
+        logger.propagate = True
     try:
         yield
     finally:
@@ -693,11 +776,13 @@ class FakeTray:
         self._seen = seen
         self.on_open = on_open
         self.on_quit = on_quit
+        self.shown = False
         self.notices: list[tuple[str, str, Callable[[], None] | None]] = []
 
     def start(self) -> bool:
         self._seen.events.append("아이콘 올림")
-        return bool(self._seen.tray_shows)
+        self.shown = bool(self._seen.tray_shows)
+        return self.shown
 
     def notify(self, title: str, body: str, on_click: Callable[[], None] | None = None) -> None:
         self.notices.append((title, body, on_click))
@@ -716,6 +801,8 @@ class Launch:
         # 트레이 아이콘이 올라가는지. None이면 트레이를 만들 수 없는 OS다.
         self.tray_shows: bool | None = True
         self.server_error: Exception | None = None
+        # 기록 파일을 열 때 날 오류.
+        self.log_error: Exception | None = None
         self.events: list[str] = []
         self.servers: list = []
         self.opened: list[str] = []
@@ -728,6 +815,16 @@ class Launch:
     def app(self):
         [server] = self.servers
         return server.config.app
+
+    def probe_port(self, _settings: Settings) -> str:
+        self.events.append("포트 확인")
+        return self.port
+
+    def log_to_file(self, path: Path) -> None:
+        self.events.append("기록 파일")
+        if self.log_error is not None:
+            raise self.log_error
+        self.log_files.append(path)
 
     def run_server(self, server, **_options) -> None:
         self.servers.append(server)
@@ -753,7 +850,7 @@ def launch(monkeypatch, settings: Settings, tool_loggers: None) -> Iterator[Laun
     """진입점을 불러 볼 자리. 서버가 실행 창에 맞춰 바꾼 기록 설정은 `tool_loggers`가 되돌린다."""
     seen = Launch()
     monkeypatch.setattr(entry, "load_settings", lambda: settings)
-    monkeypatch.setattr(entry, "probe_port", lambda _settings: seen.port)
+    monkeypatch.setattr(entry, "probe_port", seen.probe_port)
     # 서버를 실제로 띄우지 않는다. 띄우려던 서버만 받아 둔다.
     monkeypatch.setattr(
         entry.uvicorn.Server, "run", lambda server, **options: seen.run_server(server, **options)
@@ -762,7 +859,7 @@ def launch(monkeypatch, settings: Settings, tool_loggers: None) -> Iterator[Laun
     monkeypatch.setattr(entry.threading, "Timer", seen.timer)
     monkeypatch.setattr(entry, "has_console", lambda: seen.console)
     monkeypatch.setattr(entry, "show_error", seen.errors.append)
-    monkeypatch.setattr(entry, "log_to_file", seen.log_files.append)
+    monkeypatch.setattr(entry, "log_to_file", seen.log_to_file)
     monkeypatch.setattr(entry, "show_tool_log", lambda: seen.events.append("실행 창에 기록"))
     monkeypatch.setattr(entry, "create_tray", seen.create_tray)
     try:
@@ -770,6 +867,17 @@ def launch(monkeypatch, settings: Settings, tool_loggers: None) -> Iterator[Laun
     finally:
         for server in seen.servers:
             server.config.app.state.engine.dispose()
+
+
+# 실행 창이 없는 것으로 다루는 실행: (인자, 실행 창이 있어 보이는지).
+# 실행 파일은 `--tray`로 뜬다. 다른 프로그램이 출력을 받아 가며 띄우면 실행 창이 있는 것처럼
+# 보이지만 사용자가 볼 창은 없으므로 똑같이 다룬다.
+WINDOWED = [
+    pytest.param(["--tray", "--background"], True, id="tray-with-output"),
+    pytest.param(["--tray", "--background"], False, id="tray"),
+    pytest.param(["--tray"], True, id="tray-opening-the-browser"),
+    pytest.param(["--background"], False, id="no-console"),
+]
 
 
 def test_start_serves_on_this_pc_only_and_opens_the_browser(launch: Launch) -> None:
@@ -782,6 +890,7 @@ def test_start_serves_on_this_pc_only_and_opens_the_browser(launch: Launch) -> N
     assert launch.opened == [URL]
     assert launch.waits == [1.0]
     assert launch.errors == []
+    assert launch.events == ["포트 확인", "실행 창에 기록", "서버"]
 
 
 @pytest.mark.parametrize(
@@ -824,7 +933,7 @@ def test_second_start_in_the_background_does_nothing(launch: Launch, arguments: 
     assert launch.errors == []
 
 
-@pytest.mark.parametrize("arguments", [[], ["--tray"], ["--background"]])
+@pytest.mark.parametrize("arguments", [[], ["--background"], ["--no-browser"]])
 def test_port_held_by_another_program_stops_the_start(
     launch: Launch, capsys, arguments: list[str]
 ) -> None:
@@ -839,22 +948,32 @@ def test_port_held_by_another_program_stops_the_start(
     assert "47800" in capsys.readouterr().err
     # 실행 창이 있으면 거기에 적은 것으로 충분하다.
     assert launch.errors == []
+    assert launch.log_files == []
 
 
-@pytest.mark.parametrize("arguments", [[], ["--tray"], ["--tray", "--background"]])
-def test_port_held_by_another_program_is_told_in_a_window_without_a_console(
-    launch: Launch, arguments: list[str]
+@pytest.mark.parametrize(("arguments", "console"), WINDOWED)
+def test_port_held_by_another_program_is_told_in_a_window_and_noted(
+    launch: Launch, settings: Settings, caplog, arguments: list[str], console: bool
 ) -> None:
     launch.port = entry.PORT_OTHER
-    launch.console = False
+    launch.console = console
 
     assert entry.main(arguments) == 1
 
     assert launch.servers == []
+    assert launch.trays == []
     assert launch.opened == []
     [message] = launch.errors
     assert "47800" in message
     assert "FigureVault" in message
+    # 시작하지 못한 이유도 남도록 포트를 확인하기 전에 기록 파일을 연결한다 (기획서 F-07).
+    assert launch.events == ["기록 파일", "포트 확인"]
+    assert launch.log_files == [settings.log_path]
+    [record] = [record for record in caplog.records if record.name == "figurevault"]
+    assert record.levelno == logging.ERROR
+    assert "47800" in record.getMessage()
+    # 기록 파일에는 한 줄로 적는다.
+    assert "\n" not in record.getMessage()
 
 
 def test_reason_for_not_starting_is_left_in_the_log_file(
@@ -872,14 +991,18 @@ def test_reason_for_not_starting_is_left_in_the_log_file(
     assert "47800" in settings.log_path.read_text(encoding="utf-8")
 
 
-def test_start_without_a_console_logs_to_the_file(launch: Launch, settings: Settings) -> None:
-    launch.console = False
+@pytest.mark.parametrize(("arguments", "console"), WINDOWED)
+def test_start_without_a_window_to_print_in_logs_to_the_file(
+    launch: Launch, settings: Settings, arguments: list[str], console: bool
+) -> None:
+    launch.console = console
 
-    assert entry.main(["--tray", "--background"]) == 0
+    assert entry.main(arguments) == 0
 
     # 기록 파일은 데이터 폴더에 둔다.
     assert launch.log_files == [settings.data_dir / "figurevault.log"]
     assert settings.data_dir.is_dir()
+    assert launch.events[:2] == ["기록 파일", "포트 확인"]
     assert "실행 창에 기록" not in launch.events
     [server] = launch.servers
     # 없는 실행 창에 쓰려는 서버의 기본 기록 설정을 쓰지 않고, 요청 기록도 남기지 않는다.
@@ -887,20 +1010,128 @@ def test_start_without_a_console_logs_to_the_file(launch: Launch, settings: Sett
     assert server.config.access_log is False
 
 
+@pytest.mark.parametrize("arguments", [[], ["--tray"]])
+def test_second_start_without_a_window_still_opens_the_browser(
+    launch: Launch, settings: Settings, arguments: list[str]
+) -> None:
+    launch.port = entry.PORT_OURS
+    launch.console = False
+
+    assert entry.main(arguments) == 0
+
+    assert launch.opened == [URL]
+    assert launch.servers == []
+    assert launch.errors == []
+    assert launch.events == ["기록 파일", "포트 확인"]
+
+
 def test_start_with_a_console_logs_to_the_console(launch: Launch) -> None:
     assert entry.main(["--no-browser"]) == 0
 
     assert launch.log_files == []
+    assert "기록 파일" not in launch.events
     assert launch.events.count("실행 창에 기록") == 1
     [server] = launch.servers
     assert server.config.log_config is not None
+    assert server.config.access_log is True
+
+
+@pytest.mark.parametrize(
+    "failure", [PermissionError(13, "쓸 수 없음"), OSError(28, "디스크가 가득 참")]
+)
+def test_start_goes_on_when_the_log_file_cannot_be_opened(launch: Launch, failure: OSError) -> None:
+    launch.log_error = failure
+
+    # 기록을 남기지 못한다고 시작을 그만두지는 않는다.
+    assert entry.main(["--tray", "--background"]) == 0
+
+    assert launch.log_files == []
+    assert launch.events == ["기록 파일", "포트 확인", "아이콘 올림", "서버", "아이콘 내림"]
+    assert launch.app.state.auto_collect is True
+    assert launch.errors == []
+
+
+def blocked_data_dir(tmp_path: Path) -> Settings:
+    """데이터 폴더를 만들 수 없는 설정. 폴더가 들어갈 자리에 파일이 있다."""
+    in_the_way = tmp_path / "in-the-way"
+    in_the_way.write_text("폴더가 아님", encoding="utf-8")
+    return Settings(data_dir=in_the_way / "data", static_dir=tmp_path / "static")
+
+
+def test_port_held_is_still_told_when_the_data_folder_cannot_be_made(
+    monkeypatch, launch: Launch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(entry, "load_settings", lambda: blocked_data_dir(tmp_path))
+    launch.port = entry.PORT_OTHER
+
+    assert entry.main(["--tray", "--background"]) == 1
+
+    # 기록 파일은 열지 못했어도 창으로는 알린다.
+    assert launch.log_files == []
+    [message] = launch.errors
+    assert "47800" in message
+
+
+def test_second_start_still_opens_the_browser_when_the_data_folder_cannot_be_made(
+    monkeypatch, launch: Launch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(entry, "load_settings", lambda: blocked_data_dir(tmp_path))
+    launch.port = entry.PORT_OURS
+
+    assert entry.main(["--tray"]) == 0
+
+    assert launch.opened == [URL]
+    assert launch.errors == []
+
+
+def start_lines(caplog) -> list[str]:
+    """기록 파일의 첫 줄로 남기는, 언제 어느 버전이 떴는지 적은 줄."""
+    messages = [record.getMessage() for record in caplog.records if record.name == "figurevault"]
+    return [message for message in messages if "시작" in message]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "console", "tray_shows", "icon"),
+    [
+        pytest.param(["--tray", "--background"], True, True, "있음", id="icon-up"),
+        pytest.param(["--tray", "--background"], False, True, "있음", id="icon-up-no-output"),
+        pytest.param(["--tray", "--background"], True, False, "없음", id="icon-not-up"),
+        pytest.param(["--tray", "--background"], True, None, "없음", id="no-tray-here"),
+        pytest.param(["--background"], False, True, "없음", id="tray-not-asked"),
+    ],
+)
+def test_start_without_a_window_notes_the_version_and_the_icon(
+    launch: Launch,
+    caplog,
+    arguments: list[str],
+    console: bool,
+    tray_shows: bool | None,
+    icon: str,
+) -> None:
+    caplog.set_level(logging.INFO, logger="figurevault")
+    launch.console = console
+    launch.tray_shows = tray_shows
+
+    assert entry.main(arguments) == 0
+
+    assert start_lines(caplog) == [f"FigureVault {__version__} 시작 (알림 영역 아이콘 {icon})"]
+    assert __version__ == "0.2.0"
+
+
+def test_start_with_a_console_leaves_no_start_line(launch: Launch, caplog) -> None:
+    caplog.set_level(logging.INFO, logger="figurevault")
+
+    assert entry.main(["--no-browser"]) == 0
+
+    # 실행 창에 이미 찍었다.
+    assert start_lines(caplog) == []
 
 
 def test_tray_start_brings_notices_and_goes_down_after_the_server(launch: Launch) -> None:
     assert entry.main(["--tray", "--background"]) == 0
 
     [tray] = launch.trays
-    assert launch.events == ["실행 창에 기록", "아이콘 올림", "서버", "아이콘 내림"]
+    assert launch.events == ["기록 파일", "포트 확인", "아이콘 올림", "서버", "아이콘 내림"]
 
     # 서버가 알림을 띄우면 아이콘으로 가고, 알림을 누르면 통계 화면이 열린다.
     notifier = launch.app.state.notifier
@@ -932,7 +1163,7 @@ def test_tray_goes_down_even_when_the_server_fails(launch: Launch) -> None:
     assert launch.events[-2:] == ["서버", "아이콘 내림"]
 
 
-def test_tray_that_does_not_come_up_leaves_notices_unavailable(launch: Launch) -> None:
+def test_tray_that_is_not_up_yet_still_gets_the_notices(launch: Launch) -> None:
     launch.tray_shows = False
 
     # 알림 영역이 없는 세션에서도 서버와 수집은 그대로 돈다.
@@ -940,7 +1171,15 @@ def test_tray_that_does_not_come_up_leaves_notices_unavailable(launch: Launch) -
 
     assert len(launch.servers) == 1
     assert launch.app.state.auto_collect is True
-    assert launch.app.state.notifier is None
+    # 아이콘은 나중에 올라올 수 있다. 없는 동안의 알림은 아이콘 쪽이 스스로 버린다.
+    [tray] = launch.trays
+    notifier = launch.app.state.notifier
+    assert notifier is not None
+    notifier("재입고", "시험용 피규어 58,000원")
+    assert [(title, body) for title, body, _ in tray.notices] == [
+        ("재입고", "시험용 피규어 58,000원")
+    ]
+    assert launch.events[-1] == "아이콘 내림"
 
 
 def test_system_without_a_tray_still_serves(launch: Launch) -> None:
@@ -949,6 +1188,7 @@ def test_system_without_a_tray_still_serves(launch: Launch) -> None:
     assert entry.main(["--tray", "--background"]) == 0
 
     assert len(launch.servers) == 1
+    # 트레이를 만들 수 없는 OS에서만 알림을 쓸 수 없다.
     assert launch.app.state.notifier is None
     assert "아이콘 내림" not in launch.events
 
@@ -989,3 +1229,133 @@ def test_console_is_missing_when_there_is_nowhere_to_print(
     monkeypatch.setattr(entry, "sys", SimpleNamespace(stdout=stdout, stderr=stderr))
 
     assert entry.has_console() is expected
+
+
+# --- 실행 파일의 진입점 (packaging/launcher.py) ---
+
+LAUNCHER = Path(__file__).resolve().parents[2] / "packaging" / "launcher.py"
+COULD_NOT_START = "FigureVault를 시작하지 못했습니다."
+
+
+class Packaged:
+    """묶인 실행 파일이 뜨는 자리. 진입점과 오류 창은 가짜이고, 무엇을 받았는지 적어 둔다."""
+
+    def __init__(self, module) -> None:
+        self.module = module
+        # 진입점이 돌려줄 값이나 낼 오류.
+        self.outcome: int | Exception = 0
+        self.arguments: list[list[str]] = []
+        self.windows: list[str] = []
+        self.window_error: Exception | None = None
+
+    def main(self, arguments: list[str]) -> int:
+        self.arguments.append(arguments)
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        return self.outcome
+
+    def show_error(self, text: str) -> None:
+        self.windows.append(text)
+        if self.window_error is not None:
+            raise self.window_error
+
+    def run_as(self, platform: str, *arguments: str, console: bool = False) -> int:
+        """그 OS에서 그 인자로 뜬 것처럼 돌린다. `console`은 출력을 받을 곳이 있는지다."""
+        output = io.StringIO() if console else None
+        self.module.sys = SimpleNamespace(
+            platform=platform,
+            argv=["FigureVault.exe", *arguments],
+            stdout=output,
+            stderr=output,
+            stdin=None,
+        )
+        return self.module.run()
+
+
+@pytest.fixture
+def packaged(monkeypatch, settings: Settings) -> Packaged:
+    if not LAUNCHER.is_file():
+        pytest.skip("packaging 폴더가 없는 환경")
+    spec = importlib.util.spec_from_file_location("figurevault_launcher_under_test", LAUNCHER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    seen = Packaged(module)
+    monkeypatch.setattr(entry, "main", seen.main)
+    monkeypatch.setattr(dialogs_module, "show_error", seen.show_error)
+    # 실제 데이터 폴더의 기록 파일에 쓰지 않게 한다.
+    monkeypatch.setattr("figurevault.config.load_settings", lambda: settings)
+    return seen
+
+
+def test_windows_executable_always_starts_with_the_tray(packaged: Packaged) -> None:
+    assert packaged.run_as("win32") == 0
+    assert packaged.run_as("win32", "--background") == 0
+    # 다른 OS에는 트레이가 없다.
+    assert packaged.run_as("darwin", "--no-browser") == 0
+
+    assert packaged.arguments == [["--tray"], ["--tray", "--background"], ["--no-browser"]]
+    assert packaged.windows == []
+
+
+def test_executable_hands_back_what_the_entry_point_returned(packaged: Packaged) -> None:
+    # 포트를 다른 프로그램이 쓰는 경우 등. 이유는 진입점이 이미 알렸다.
+    packaged.outcome = 1
+
+    assert packaged.run_as("win32", console=True) == 1
+
+    assert packaged.windows == []
+
+
+@pytest.mark.parametrize("console", [False, True], ids=["no-output", "output-inherited"])
+def test_executable_that_fails_to_start_notes_why_and_tells_in_a_window(
+    packaged: Packaged, settings: Settings, console: bool
+) -> None:
+    packaged.outcome = RuntimeError("DB를 열 수 없음")
+
+    # Windows에서는 출력을 물려받아 떴더라도 사용자가 볼 창은 없는 것으로 본다.
+    assert packaged.run_as("win32", "--background", console=console) == 1
+
+    noted = settings.log_path.read_text(encoding="utf-8")
+    assert "RuntimeError: DB를 열 수 없음" in noted
+    [window] = packaged.windows
+    assert window == f"{COULD_NOT_START}\n자세한 내용: {settings.log_path}"
+    # 자세한 내용은 기록 파일에만 둔다.
+    assert "DB를 열 수 없음" not in window
+
+
+def test_window_is_shown_even_when_the_reason_cannot_be_noted(
+    monkeypatch, packaged: Packaged
+) -> None:
+    def no_settings() -> Settings:
+        raise PermissionError(13, "데이터 폴더를 쓸 수 없음")
+
+    monkeypatch.setattr("figurevault.config.load_settings", no_settings)
+    packaged.outcome = RuntimeError("DB를 열 수 없음")
+
+    assert packaged.run_as("win32") == 1
+
+    assert packaged.windows == [COULD_NOT_START]
+
+
+def test_reason_is_noted_even_when_the_window_cannot_be_shown(
+    packaged: Packaged, settings: Settings
+) -> None:
+    packaged.outcome = RuntimeError("DB를 열 수 없음")
+    packaged.window_error = OSError("창을 띄울 수 없음")
+
+    assert packaged.run_as("win32") == 1
+
+    assert "RuntimeError: DB를 열 수 없음" in settings.log_path.read_text(encoding="utf-8")
+
+
+def test_failure_with_a_console_elsewhere_stays_in_the_console(
+    packaged: Packaged, settings: Settings
+) -> None:
+    packaged.outcome = RuntimeError("DB를 열 수 없음")
+
+    # 실행 창이 있는 다른 OS에서는 거기에 찍은 것으로 충분하다.
+    assert packaged.run_as("darwin", console=True) == 1
+
+    assert "RuntimeError: DB를 열 수 없음" in packaged.module.sys.stderr.getvalue()
+    assert packaged.windows == []
+    assert not settings.log_path.exists()

@@ -14,7 +14,8 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
 
 from figurevault.app import create_app
 from figurevault.config import Settings
@@ -866,29 +867,39 @@ def test_restore_takes_values_at_the_ends_of_their_ranges(
     assert client.get("/api/backup").json()["items"] == document["items"]
 
 
-def test_restore_takes_payments_up_to_today(client: TestClient, settings: Settings) -> None:
+def test_restore_takes_payments_up_to_tomorrow(client: TestClient, settings: Settings) -> None:
     fill(settings)
     today = date.today()
-    paid_today = changed("purchase", "date", today.isoformat())
-    paid_tomorrow = changed("purchase", "date", (today + timedelta(days=1)).isoformat())
 
-    assert_refused(client, settings, paid_tomorrow)
-    assert post(client, "restore", paid_today).status_code == 200
-    assert client.get("/api/backup").json()["items"] == paid_today["items"]
+    def paid(days_from_today: int) -> dict:
+        return changed("purchase", "date", (today + timedelta(days=days_from_today)).isoformat())
+
+    # 모레부터는 받지 않는다.
+    assert_refused(client, settings, paid(2))
+    assert_refused(client, settings, paid(3))
+
+    # 시간대가 앞선 PC에서 오늘 적은 결제는 이 PC의 내일일 수 있다. 하루의 여유를 둔다.
+    for days_from_today in (0, 1):
+        document = paid(days_from_today)
+        assert post(client, "check", document).status_code == 200
+        assert post(client, "restore", document).status_code == 200
+        assert client.get("/api/backup").json()["items"] == document["items"]
 
 
-def test_today_is_the_local_date_when_checking_payments(session_factory, clock: FakeClock) -> None:
+def test_tomorrow_is_counted_from_the_local_date(session_factory, clock: FakeClock) -> None:
     # 11월 30일 16시(UTC)는 한국에서는 12월 1일 새벽 1시다.
     clock.advance(hours=13)
     in_korea = Backup(session_factory, now=clock.now, local_tz=KST)
     in_london = Backup(session_factory, now=clock.now, local_tz=UTC)
 
-    assert in_korea.check(changed("purchase", "date", "2026-12-01")).purchases == 1
+    # 한국에서는 내일이 12월 2일이다.
+    assert in_korea.check(changed("purchase", "date", "2026-12-02")).purchases == 1
     with pytest.raises(InvalidBackup):
-        in_korea.check(changed("purchase", "date", "2026-12-02"))
+        in_korea.check(changed("purchase", "date", "2026-12-03"))
+    # 런던에서는 내일이 12월 1일이다.
+    assert in_london.check(changed("purchase", "date", "2026-12-01")).purchases == 1
     with pytest.raises(InvalidBackup):
-        in_london.check(changed("purchase", "date", "2026-12-01"))
-    assert in_london.check(changed("purchase", "date", "2026-11-30")).purchases == 1
+        in_london.check(changed("purchase", "date", "2026-12-02"))
 
 
 def test_restore_takes_two_thousand_items_and_no_more(
@@ -1366,15 +1377,51 @@ def test_body_limit_is_twenty_megabytes(client: TestClient, settings: Settings) 
     fill(settings)
     before = everything(settings)
     document = json.dumps(backup_document()).encode()
-    # JSON은 뒤에 붙은 공백을 따지지 않으므로 공백으로 크기를 맞춘다.
-    under = document + b" " * (20_000_000 - len(document))
-    over = document + b" " * (20 * 1024 * 1024 + 1 - len(document))
+    # JSON은 뒤에 붙은 공백을 따지지 않으므로 공백으로 크기를 맞춘다. 한도는 20×1024×1024바이트다.
+    at_the_limit = document + b" " * (20 * 1024 * 1024 - len(document))
+    over = at_the_limit + b" "
 
-    assert client.post(body_of("check"), content=under, headers=ORIGIN).status_code == 200
+    assert client.post(body_of("check"), content=at_the_limit, headers=ORIGIN).status_code == 200
     for action in ("check", "restore"):
         response = client.post(body_of(action), content=over, headers=ORIGIN)
         assert response.status_code == 413
         assert response.json() == BACKUP_TOO_LARGE
+    assert everything(settings) == before
+
+
+@pytest.mark.parametrize("action", ["check", "restore"])
+@pytest.mark.parametrize(
+    "declared",
+    [b"\xb2", b"\xb9\xb2\xb3", b"\xd9\xa3", b"12a", b"-1", b"1e3", b"+5", b" 5", b""],
+    ids=[
+        "superscript",
+        "superscripts",
+        "arabic-digit",
+        "12a",
+        "minus",
+        "1e3",
+        "plus",
+        "blank",
+        "empty",
+    ],
+)
+def test_body_is_measured_when_its_declared_length_is_not_a_number(
+    client: TestClient, settings: Settings, monkeypatch, action: str, declared: bytes
+) -> None:
+    fill(settings)
+    before = everything(settings)
+    body = json.dumps(backup_document(items=[])).encode()
+    headers = [(b"Origin", BASE_URL.encode()), (b"Content-Length", declared)]
+
+    # 숫자처럼 보이는 글자(²)에 넘어가 서버 안의 오류로 끝나지 않는다. 본문의 길이로 판단한다.
+    within = client.post(body_of("check"), content=body, headers=headers)
+    monkeypatch.setattr("figurevault.controllers.backup.BACKUP_MAX_BYTES", len(body) - 1)
+    over = client.post(body_of(action), content=body, headers=headers)
+
+    assert within.request.headers.raw[-1] == (b"Content-Length", declared)
+    assert within.status_code == 200
+    assert over.status_code == 413
+    assert over.json() == BACKUP_TOO_LARGE
     assert everything(settings) == before
 
 
@@ -1408,6 +1455,103 @@ def test_unreadable_body_is_refused_and_the_server_stays_up(
     assert everything(settings) == before
     assert client.get("/api/health").status_code == 200
     assert post(client, "check", backup_document()).status_code == 200
+
+
+# --- DB 오류와 구매 기록의 값 ---
+
+
+def refuse_new_payments(settings: Settings) -> None:
+    """결제 기록을 넣을 때마다 DB가 오류를 내게 한다."""
+    with db(settings) as session:
+        session.execute(
+            text(
+                "CREATE TRIGGER refuse_payments BEFORE INSERT ON purchases "
+                "BEGIN SELECT RAISE(ABORT, 'payments are refused'); END"
+            )
+        )
+        session.commit()
+
+
+def test_database_error_while_restoring_is_noted_without_the_payments(
+    client: TestClient, settings: Settings, caplog
+) -> None:
+    fill(settings)
+    refuse_new_payments(settings)
+    before = everything(settings)
+    document = changed("purchase", "amount", 7_654_321)
+    part(document, "purchase")["date"] = "2019-03-07"
+
+    response = post(client, "restore", document)
+
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "internal_error"
+    # 되거나 전혀 안 되거나다. 먼저 지운 기록도 되돌아와 있다.
+    assert everything(settings) == before
+    # 오류의 자세한 내용은 기록에 남기되, 넣으려던 값은 적지 않는다 (기획서 9.4).
+    assert "처리하지 못한 오류" in caplog.text
+    assert "payments are refused" in caplog.text
+    assert "7654321" not in caplog.text
+    assert "2019-03-07" not in caplog.text
+    assert "7654321" not in response.text
+
+
+def test_database_error_while_adding_a_payment_is_noted_without_the_payment(
+    client: TestClient, settings: Settings, caplog
+) -> None:
+    register(client, 1001)
+    item_id = client.get("/api/items").json()["items"][0]["id"]
+    refuse_new_payments(settings)
+
+    response = client.post(
+        f"/api/items/{item_id}/purchases",
+        json={"amount": 7_654_321, "date": "2019-03-07"},
+        headers=ORIGIN,
+    )
+
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "internal_error"
+    assert rows(settings, Purchase) == 0
+    assert "처리하지 못한 오류" in caplog.text
+    assert "payments are refused" in caplog.text
+    assert "7654321" not in caplog.text
+    assert "2019-03-07" not in caplog.text
+
+
+def test_database_errors_never_carry_the_values_being_stored(session_factory) -> None:
+    with session_factory() as session:
+        session.execute(
+            text(
+                "CREATE TRIGGER refuse_payments BEFORE INSERT ON purchases "
+                "BEGIN SELECT RAISE(ABORT, 'payments are refused'); END"
+            )
+        )
+        session.add(
+            Item(
+                product_no=1001,
+                name="시험용 피규어",
+                status=ItemStatus.RESERVED,
+                tracking=True,
+                consecutive_failures=0,
+                created_at=datetime(2026, 11, 1, tzinfo=UTC),
+            )
+        )
+        session.flush()
+        session.add(
+            Purchase(
+                item_id=1,
+                amount=7_654_321,
+                paid_on=date(2019, 3, 7),
+                created_at=datetime(2026, 11, 1, tzinfo=UTC),
+            )
+        )
+
+        with pytest.raises(DBAPIError) as raised:
+            session.flush()
+
+    # 예외의 글이 그대로 기록 파일에 간다.
+    assert "payments are refused" in str(raised.value)
+    assert "7654321" not in str(raised.value)
+    assert "2019-03-07" not in str(raised.value)
 
 
 # --- 되돌린 뒤의 수집 ---

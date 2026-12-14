@@ -42,7 +42,9 @@ def utcnow() -> datetime:
 
 
 def create_db_engine(url: str | URL) -> Engine:
-    engine = create_engine(url, connect_args={"check_same_thread": False})
+    # DB 오류의 글에 넣으려던 값(결제 금액, 날짜 등)이 실리지 않게 한다. 오류의 자세한 내용은
+    # 기록 파일에 남는데, 구매 기록의 값은 거기에 적지 않는다 (기획서 9.4).
+    engine = create_engine(url, connect_args={"check_same_thread": False}, hide_parameters=True)
 
     @event.listens_for(engine, "connect")
     def _enable_foreign_keys(dbapi_connection, _record) -> None:

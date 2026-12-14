@@ -96,13 +96,17 @@ def main(argv: list[str] | None = None) -> int:
     settings = load_settings()
     url = f"{settings.base_url}/"
     open_browser = not (args.no_browser or args.background)
-    windowed = not has_console()
-    if windowed or args.tray:
-        # 실행 파일은 실행 창이 없어 기록을 볼 곳이 없으므로 파일에 남긴다. 다른 프로그램이
-        # 출력을 받아 가며 띄운 경우에도 똑같이 남긴다. 시작하지 못한 이유도 남도록 포트를
-        # 확인하기 전에 연결한다.
-        settings.data_dir.mkdir(parents=True, exist_ok=True)
-        log_to_file(settings.log_path)
+    # 실행 파일(`--tray`)은 실행 창이 없다. 다른 프로그램이 출력을 받아 가며 띄우면 출력이
+    # 있는 것처럼 보이지만, 사용자가 볼 창은 여전히 없으므로 똑같이 다룬다.
+    windowed = args.tray or not has_console()
+    if windowed:
+        # 기록을 볼 곳이 없으므로 파일에 남긴다. 시작하지 못한 이유도 남도록 포트를 확인하기
+        # 전에 연결한다. 기록을 남기지 못한다고 시작을 그만두지는 않는다.
+        try:
+            settings.data_dir.mkdir(parents=True, exist_ok=True)
+            log_to_file(settings.log_path)
+        except OSError:
+            pass
 
     state = probe_port(settings)
     if state == PORT_OURS:
@@ -146,17 +150,19 @@ def main(argv: list[str] | None = None) -> int:
     tray = None
     if args.tray:
         tray = create_tray(on_open=lambda: webbrowser.open(url), on_quit=stop_server)
-    if tray is not None and tray.start():
-        # 알림을 누르면 가격 변동이 있는 통계 화면을 연다.
+    if tray is not None:
+        tray.start()
+        # 알림을 누르면 가격 변동이 있는 통계 화면을 연다. 아이콘이 아직 올라가지 못했어도
+        # 끼워 둔다. 아이콘은 나중에 올라올 수 있고, 없는 동안의 알림은 조용히 버려진다.
         app.state.notifier = lambda title, body: tray.notify(
             title, body, on_click=lambda: webbrowser.open(f"{url}stats")
         )
 
     print(f"{APP_NAME} {__version__}: {url}")
     print(f"데이터 폴더: {settings.data_dir}")
-    if windowed or args.tray:
+    if windowed:
         # 기록 파일의 첫 줄. 언제 어느 버전이 떴는지 남긴다.
-        shown = "있음" if app.state.notifier is not None else "없음"
+        shown = "있음" if tray is not None and tray.shown else "없음"
         logging.getLogger("figurevault").info(
             "%s %s 시작 (알림 영역 아이콘 %s)", APP_NAME, __version__, shown
         )

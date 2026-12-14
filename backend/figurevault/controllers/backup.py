@@ -26,7 +26,7 @@ def _backup(request: Request) -> Backup:
 async def _read_document(request: Request) -> object:
     """본문을 정해 둔 크기까지만 읽어 JSON으로 푼다. 넘으면 읽다가 멈춘다."""
     declared = request.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > BACKUP_MAX_BYTES:
+    if declared.isascii() and declared.isdigit() and int(declared) > BACKUP_MAX_BYTES:
         raise BackupTooLarge()
     body = bytearray()
     async for chunk in request.stream():

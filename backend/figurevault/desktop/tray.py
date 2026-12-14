@@ -39,13 +39,20 @@ BODY_MAX_LENGTH = 255
 _TIP_MAX_LENGTH = 127
 
 _START_TIMEOUT_SECONDS = 5.0
+# 아이콘을 올리지 못했을 때 다시 올려 보는 간격과 횟수. 로그인 직후에는 작업 표시줄이 바빠
+# 첫 시도가 실패하는 일이 있다.
+_RETRY_TIMER_ID = 1
+_RETRY_INTERVAL_MS = 5000
+_RETRY_LIMIT = 24
 _STOP_TIMEOUT_SECONDS = 3.0
 
 _WM_NULL = 0x0000
 _WM_DESTROY = 0x0002
 _WM_CLOSE = 0x0010
 _WM_CONTEXTMENU = 0x007B
+_WM_ENDSESSION = 0x0016
 _WM_COMMAND = 0x0111
+_WM_TIMER = 0x0113
 _WM_LBUTTONUP = 0x0202
 _WM_RBUTTONUP = 0x0205
 _WM_APP = 0x8000
@@ -126,6 +133,10 @@ class TrayIcon:
         self._taskbar_created = 0
         self._icon = 0
         self._instance = None
+        self._retries_left = _RETRY_LIMIT
+        # 끄라고 알렸는지와, 우리가 스스로 내리는 중인지.
+        self._quit_sent = False
+        self._stopping = False
 
     @property
     def shown(self) -> bool:
@@ -158,6 +169,8 @@ class TrayIcon:
         hwnd = self._hwnd
         if thread is None:
             return
+        # 프로그램이 스스로 내리는 것이므로 끄라고 다시 알리지 않는다.
+        self._stopping = True
         if hwnd is not None and thread.is_alive():
             self._api.user32.PostMessageW(hwnd, _WM_CLOSE, 0, 0)
         if thread is not threading.current_thread():
@@ -215,6 +228,8 @@ class TrayIcon:
         self._taskbar_created = user32.RegisterWindowMessageW("TaskbarCreated")
         self._icon = self._load_icon()
         self._shown = self._add_icon()
+        if not self._shown:
+            user32.SetTimer(hwnd, _RETRY_TIMER_ID, _RETRY_INTERVAL_MS, None)
 
     def _load_icon(self) -> int:
         user32 = self._api.user32
@@ -243,8 +258,23 @@ class TrayIcon:
         return data
 
     def _add_icon(self) -> bool:
+        """아이콘을 올린다. 이미 올라가 있으면 고쳐 올린다.
+
+        작업 표시줄이 다시 떴다는 메시지는 화면 배율이 바뀔 때도 온다. 그때는 아이콘이 이미
+        있어 올리기가 실패하므로, 고치기가 되면 올라가 있는 것으로 본다.
+        """
         data = self._icon_data(_NIF_MESSAGE | _NIF_ICON | _NIF_TIP)
-        return bool(self._api.shell32.Shell_NotifyIconW(_NIM_ADD, ctypes.byref(data)))
+        shell32 = self._api.shell32
+        if shell32.Shell_NotifyIconW(_NIM_ADD, ctypes.byref(data)):
+            return True
+        return bool(shell32.Shell_NotifyIconW(_NIM_MODIFY, ctypes.byref(data)))
+
+    def _quit(self) -> None:
+        """프로그램을 끄라고 한 번만 알린다."""
+        if self._quit_sent:
+            return
+        self._quit_sent = True
+        self._on_quit()
 
     def _handle(self, hwnd, message, wparam, lparam):
         """창이 받은 메시지. 여기서 난 오류가 Windows 쪽으로 넘어가지 않게 붙잡는다."""
@@ -273,8 +303,20 @@ class TrayIcon:
             if command == ID_OPEN:
                 self._on_open()
             elif command == ID_QUIT:
-                self._on_quit()
+                self._quit()
                 user32.DestroyWindow(hwnd)
+            return True
+        if message == _WM_TIMER and wparam == _RETRY_TIMER_ID:
+            self._retries_left -= 1
+            if not self._shown:
+                self._shown = self._add_icon()
+            if self._shown or self._retries_left <= 0:
+                user32.KillTimer(hwnd, _RETRY_TIMER_ID)
+            return True
+        if message == _WM_ENDSESSION:
+            # 로그오프하거나 PC를 끌 때. 서버가 하던 일을 마치고 내려가게 알린다.
+            if wparam:
+                self._quit()
             return True
         if message == _WM_WAKE:
             self._show_pending()
@@ -282,9 +324,13 @@ class TrayIcon:
         if message == _WM_DESTROY:
             data = self._icon_data(0)
             self._api.shell32.Shell_NotifyIconW(_NIM_DELETE, ctypes.byref(data))
+            # 메뉴의 `종료`가 아닌 길로 창이 닫혔을 때도(다른 프로그램이 닫으라고 보낸 경우)
+            # 프로그램을 끈다. 아이콘만 사라지고 서버가 남으면 끌 수단이 없다.
+            if not self._stopping:
+                self._quit()
             user32.PostQuitMessage(0)
             return True
-        if message == self._taskbar_created:
+        if self._taskbar_created and message == self._taskbar_created:
             self._shown = self._add_icon()
             return True
         return False
@@ -418,6 +464,8 @@ class _Win32:
         declare(user32.DispatchMessageW, _LRESULT, ctypes.POINTER(wintypes.MSG))
         declare(user32.RegisterWindowMessageW, uint, wintypes.LPCWSTR)
         declare(user32.GetSystemMetrics, ctypes.c_int, ctypes.c_int)
+        declare(user32.SetTimer, ctypes.c_size_t, hwnd, ctypes.c_size_t, uint, ctypes.c_void_p)
+        declare(user32.KillTimer, wintypes.BOOL, hwnd, ctypes.c_size_t)
         declare(
             user32.LoadImageW,
             wintypes.HANDLE,

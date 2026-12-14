@@ -50,7 +50,11 @@ async def update_settings(body: SettingsRequest, request: Request) -> SettingsVi
     if body.notify is not None and state.notifier is None:
         raise NotAvailable("알림")
     if body.autostart is not None:
-        state.autostart.set(body.autostart)
+        try:
+            state.autostart.set(body.autostart)
+        except OSError as error:
+            # 정책이나 다른 프로그램이 시작 프로그램 등록을 막은 경우.
+            raise NotAvailable(f"자동 실행 등록 실패: {type(error).__name__}") from None
     if body.notify is not None:
         state.preferences.set_notify(body.notify)
     return _view(request)
